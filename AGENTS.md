@@ -6,6 +6,9 @@
 - Root checks: `bun run lint` (`biome check .`), `bun run lint:fix`, `bun run format`, and
   `bun test`.
 - Run one test file with `bun test <path>`; tests use Bun's native runner.
+- `bunfig.toml` turns coverage on for every `bun test`: the table is printed after the
+  results and `coverage/lcov.info` is written. CI puts the table into the job summary and
+  into one comment on the pull request, through `scripts/coverage-summary.sh`.
 - There is no root typecheck script. Use `bunx tsc --noEmit` for an explicit type check.
 - `bun run build` compiles every package, and `bun run verify:node` runs the built CLI and MCP
   server under Node. Run both before claiming a change is finished.
@@ -92,6 +95,21 @@
   `#{q:hook_session_name}`; the hook is global, so it fires for session names
   Termwire never sanitized, and `#{q:}` is what escapes them for `sh`. Reap logs go
   to `$XDG_STATE_HOME/termwire/reap.log`, as the tmux server's environment sees it.
+- With `mouse.openPath` in the global config, `up` binds that key in tmux's root table
+  to the hidden `termwire _click`, marked by `TERMWIRE_CLICK=1`, and removes our
+  binding from any other key; a key bound by someone else is warned about, never
+  replaced. A root binding takes the key from every pane on the server, so the binding
+  is an `if-shell -F` on the session option `@termwire`, which `up` sets on every
+  workspace it creates or attaches to: a workspace runs `run-shell -b -t =`, which
+  expands formats for the clicked pane, and any other session gets `send-keys -M`,
+  the click passed on as if the key were unbound. A format guard starts no process;
+  `_click` still checks `TERMWIRE_SESSION` itself. Each value is written
+  `""#{q:format}`: the `q` escapes screen text for `sh`, and the empty `""` keeps an
+  empty expansion as one argument without quoting the escaped text. `q` leaves a tab
+  bare, so `mouse_line` first has its tabs replaced with `U+2409`, which `_click`
+  turns back. The values follow a `--`, because a screen line may start with a dash.
+  A click that opens nothing logs one line to `$XDG_STATE_HOME/termwire/click.log`
+  and shows nothing; only the process failing to start shows a status-line message.
 - Keep adapters testable through injectable `exec`; tests must not require real tmux or Neovim
   binaries.
 - `packages/cli/src/runtime.ts` is where the CLI binds the filesystem, child processes, and

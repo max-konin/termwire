@@ -8,6 +8,7 @@ import {
   parseEnvironment,
   parseSessionList,
   setEnvironment,
+  setSessionOption,
   setSessionTitle,
   showEnvironment,
 } from "./session.js";
@@ -172,6 +173,17 @@ describe("session lifecycle", () => {
     expect(await setEnvironment(exec, "demo", "TERMWIRE_SOCKET", "/tmp/demo.sock")).toBeUndefined();
     expect(exec).toHaveBeenCalledWith(
       ["tmux", "set-environment", "-t", "=demo", "TERMWIRE_SOCKET", "/tmp/demo.sock"],
+      undefined,
+    );
+  });
+
+  test("sets a session option on exactly that session", async () => {
+    const exec = mock(async (..._args: Parameters<Exec>) => result(0));
+
+    await setSessionOption(exec, "demo", "@termwire", "1");
+
+    expect(exec).toHaveBeenCalledWith(
+      ["tmux", "set-option", "-t", "=demo:", "@termwire", "1"],
       undefined,
     );
   });

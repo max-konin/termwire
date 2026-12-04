@@ -21,9 +21,18 @@ export function resolveLayout(
 ): LayoutConfig {
   const global = globalConfig ? validateConfig(globalConfig) : undefined;
   const project = projectConfig ? validateConfig(projectConfig) : undefined;
+  if (projectConfig && project?.mouse !== undefined) {
+    throw new Error(`${projectConfig.source}: $.mouse: is only allowed in the global config`);
+  }
   const globalWindows = global?.windows;
   const projectWindows = project?.windows;
   return copyLayout(projectWindows ?? globalWindows ?? defaultLayout.windows);
+}
+
+/** The key to bind for opening paths, or `undefined` when none should be bound. */
+export function resolveMouseKey(globalConfig?: LoadedConfig): string | undefined {
+  const openPath = globalConfig ? validateConfig(globalConfig).mouse?.openPath : undefined;
+  return openPath === false ? undefined : openPath;
 }
 
 function expectUnique(source: string, path: string, values: Set<string>, value: string): void {
@@ -153,7 +162,13 @@ function validateWindows(source: string, value: readonly WindowConfig[]): void {
   expectSingleEditor(source, editors);
 }
 
+/** `up` asks for the layout and for the mouse key; one loaded config is checked once. */
+const validated = new WeakMap<LoadedConfig, ConfigV1>();
+
 function validateConfig(config: LoadedConfig): ConfigV1 {
+  const known = validated.get(config);
+  if (known !== undefined) return known;
+
   const result = configV1Schema.safeParse(config.value);
   if (!result.success) {
     throw configError(config.source, result.error.issues[0]);
@@ -163,6 +178,7 @@ function validateConfig(config: LoadedConfig): ConfigV1 {
     validateWindows(config.source, result.data.windows);
   }
 
+  validated.set(config, result.data);
   return result.data;
 }
 

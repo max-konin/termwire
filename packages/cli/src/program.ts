@@ -2,24 +2,22 @@ import { dirname, resolve as resolvePath } from "node:path";
 import { Command, CommanderError } from "commander";
 import { agentIds, parseAgentIds } from "./agents.js";
 import { prepareBranch } from "./branch.js";
+import { type ClickRequest, click } from "./click.js";
 import { configHome, createConfigLoader, globalConfigPath } from "./config-loader.js";
-import { resolveLayout } from "./config-validation.js";
+import type { LoadedConfig } from "./config-types.js";
+import { resolveLayout, resolveMouseKey } from "./config-validation.js";
 import { writeConfigFile } from "./config-writer.js";
 import { type DownRequest, type DownResult, down } from "./down.js";
 import { type InstallRequest, type InstallResult, install, noLayout } from "./install.js";
 import { createLayout } from "./layout.js";
+import { clickCommandName, ensureMouseBinding, workspaceOption } from "./mouse-binding.js";
 import { type OpenRequest, type OpenResult, open } from "./open.js";
 import { toSingleSession } from "./process-scan.js";
-import {
-  formatReapFailure,
-  formatReapReport,
-  parseTmuxServerPid,
-  reapLogPath,
-  reapSession,
-} from "./reap.js";
+import { formatReapFailure, formatReapReport, parseTmuxServerPid, reapSession } from "./reap.js";
 import { ensureReapHook, reapCommandName } from "./reap-hook.js";
 import type { CliRuntime, RuntimeFileSystem } from "./runtime.js";
 import { skillSourcePath } from "./skill.js";
+import { stateLogPath } from "./state-log.js";
 import { layoutTemplateIds } from "./templates.js";
 import { type UpRequest, up } from "./up.js";
 import {
@@ -36,6 +34,8 @@ export interface ProgramDependencies {
   down: (request: DownRequest) => Promise<DownResult>;
   open: (request: OpenRequest) => Promise<OpenResult>;
   reap: (session: string) => Promise<void>;
+  /** Never throws: a click that opens nothing is logged, not shown in tmux. */
+  click: (request: ClickRequest) => Promise<void>;
   install: (request: InstallRequest) => Promise<InstallResult>;
   /** Only the table shortens `$HOME` to `~`; the JSON rows keep absolute paths. */
   homedir: () => string;
@@ -70,8 +70,15 @@ export function createUp({
     readFile: (path) => fs.readFile(path),
   });
 
-  return (request) =>
-    up(request, {
+  return (request) => {
+    // One read per `up`: the layout and the mouse binding both want the global config.
+    let globalConfig: Promise<LoadedConfig | undefined> | undefined;
+    const loadGlobalConfig = () => {
+      globalConfig ??= loader.loadGlobal();
+      return globalConfig;
+    };
+
+    return up(request, {
       cwd: host.cwd,
       findGitRoot: (directory) => findGitRoot(git, directory),
       prepareBranch: ({ cwd: directory, name }) => prepareBranch(git, directory, name),
@@ -80,12 +87,16 @@ export function createUp({
       mkdir: fs.mkdir,
       removeFile: (path) => removeStaleSocket(path, fs.unlink),
       tmux,
-      installReapHook: () => installReapHook({ host, tmux }),
-      loadGlobalConfig: loader.loadGlobal,
+      installServerHooks: async (session) => {
+        await installReapHook({ host, tmux });
+        await installMouseBinding({ host, tmux }, session, loadGlobalConfig);
+      },
+      loadGlobalConfig,
       loadProjectConfig: loader.loadProject,
       resolveLayout,
       createLayout,
     });
+  };
 }
 
 /**
@@ -102,6 +113,40 @@ async function installReapHook({ host, tmux }: Pick<CliRuntime, "host" | "tmux">
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     host.writeError(`termwire: session cleanup hook not installed: ${message}\n`);
+  }
+}
+
+/**
+ * Binds, moves or removes the Option+click binding to match the global config, and
+ * marks `session` as a workspace the binding may act in. Best
+ * effort like the reap hook; a key someone else bound is reported and left alone.
+ */
+async function installMouseBinding(
+  { host, tmux }: Pick<CliRuntime, "host" | "tmux">,
+  session: string,
+  loadGlobalConfig: () => Promise<LoadedConfig | undefined>,
+): Promise<void> {
+  try {
+    const key = resolveMouseKey(await loadGlobalConfig());
+    const outcome = await ensureMouseBinding({
+      tmux,
+      key,
+      execPath: host.execPath,
+      scriptPath: resolveScriptPath(host.scriptPath),
+    });
+    // The binding only acts in a session carrying this option, so every `up` sets it:
+    // a workspace older than the option gets it the next time it is attached to.
+    if (key !== undefined) await tmux.setSessionOption(session, workspaceOption, "1");
+
+    if (outcome === "blocked") {
+      host.writeError(
+        `termwire: tmux already binds ${key} to something else; ` +
+          "unbind it or choose another mouse.openPath\n",
+      );
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    host.writeError(`termwire: mouse binding not updated: ${message}\n`);
   }
 }
 
@@ -157,7 +202,7 @@ export function createReap({
   createScanner,
 }: CliRuntime): (session: string) => Promise<void> {
   const record = (line: string) =>
-    appendQuietly(reapLogPath({ env: host.env, homedir: host.homedir }), line, fs);
+    appendQuietly(stateLogPath({ env: host.env, homedir: host.homedir }, "reap.log"), line, fs);
 
   return async (session) => {
     try {
@@ -176,6 +221,41 @@ export function createReap({
       await record(formatReapFailure(session, error, host.now().toISOString()));
       throw error;
     }
+  };
+}
+
+export function createClick({
+  fs,
+  host,
+  nvim,
+  tmux,
+}: CliRuntime): (request: ClickRequest) => Promise<void> {
+  return async (request) => {
+    let outcome: string;
+    try {
+      outcome = await click(request, {
+        showEnvironment: (session) => tmux.showEnvironment(session),
+        isFile: fs.isFile,
+        homedir: host.homedir,
+        open: async (target, context) => {
+          await open(
+            {
+              target: target.path,
+              ...(target.line === undefined ? {} : { line: String(target.line) }),
+            },
+            { cwd: () => context.cwd, env: context.env, nvim, tmux },
+          );
+        },
+      });
+    } catch (error) {
+      outcome = error instanceof Error ? error.message : String(error);
+    }
+    const line = `${host.now().toISOString()} ${request.session}: ${outcome}\n`;
+    await appendQuietly(
+      stateLogPath({ env: host.env, homedir: host.homedir }, "click.log"),
+      line,
+      fs,
+    );
   };
 }
 
@@ -225,6 +305,7 @@ export function createCommands(runtime: CliRuntime): ProgramDependencies {
     down: createDown(runtime),
     open: createOpen(runtime),
     reap: createReap(runtime),
+    click: createClick(runtime),
     install: createInstall(runtime),
     homedir: runtime.host.homedir,
     version: runtime.host.version,
@@ -363,8 +444,10 @@ Target syntax:
       "write .termwire.jsonc in this repository instead of the global config",
     )
     .option("-a, --agents <list>", `comma-separated: ${agentIds.join(", ")}, or none`)
+    .option("--mouse", "open the path under Option+click in the editor (global config)")
+    .option("--no-mouse", "turn Option+click off again")
     .option("-f, --force", "replace an existing config, or a skill file you own")
-    .option("-y, --yes", "never prompt: default layout, and no agents unless --agents")
+    .option("-y, --yes", "never prompt: default layout, no agents or mouse unless asked for")
     .addHelpText(
       "after",
       `
@@ -372,7 +455,8 @@ Run it before installing anything:
   npx @termwire/cli install
 
 Interactive by default, and silent once the flags leave nothing to ask: --yes, or
---layout together with --agents. The skill teaches an agent to run ${"`termwire open`"}, which costs
+--layout together with --agents. Option+click is asked about along the way, and never
+turned on by --yes alone. The skill teaches an agent to run ${"`termwire open`"}, which costs
 no process, unlike the ${"`@termwire/mcp`"} server it replaces. It only ever adds its own file
 to an agent's skills directory and never edits another tool's configuration.
 `,
@@ -382,6 +466,7 @@ to an agent's skills directory and never edits another tool's configuration.
         layout?: string;
         project?: true;
         agents?: string;
+        mouse?: boolean;
         force?: true;
         yes?: true;
       }) => {
@@ -389,6 +474,7 @@ to an agent's skills directory and never edits another tool's configuration.
           ...(options.layout === undefined ? {} : { layout: options.layout }),
           ...(options.project === undefined ? {} : { project: true }),
           ...(options.agents === undefined ? {} : { agents: parseAgentIds(options.agents) }),
+          ...(options.mouse === undefined ? {} : { mouse: options.mouse }),
           ...(options.force === undefined ? {} : { force: true }),
           ...(options.yes === undefined ? {} : { yes: true }),
         });
@@ -406,6 +492,14 @@ to an agent's skills directory and never edits another tool's configuration.
     .description("kill the processes a closed workspace session left behind")
     .action(async (session: string) => {
       await dependencies.reap(session);
+    });
+
+  // Run by the tmux mouse binding `up` installs, with values straight from formats.
+  program
+    .command(`${clickCommandName} <session> <pane-cwd> <root> <x> <text>`, { hidden: true })
+    .description("open the path under the mouse in the workspace editor")
+    .action(async (session: string, paneCwd: string, root: string, x: string, text: string) => {
+      await dependencies.click({ session, paneCwd, root, x, text });
     });
 
   return program;

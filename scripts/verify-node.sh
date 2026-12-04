@@ -52,7 +52,7 @@ node --input-type=module -e "
 echo "--- cli: install refuses to guess without a terminal"
 actual="$(node "$cli" install < /dev/null 2>&1 || true)"
 case "$actual" in
-  *"pass --yes, --layout or --agents"*) ;;
+  *"pass --yes, --layout, --agents or --mouse"*) ;;
   *) echo "unexpected install output: $actual" >&2; exit 1 ;;
 esac
 

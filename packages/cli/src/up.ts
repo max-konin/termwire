@@ -23,8 +23,11 @@ export interface UpDependencies {
   mkdir: (path: string) => Promise<void>;
   removeFile: (path: string) => Promise<void>;
   tmux: ReturnType<typeof createTmux>;
-  /** Best effort: a workspace is worth having even without the cleanup hook. */
-  installReapHook: () => Promise<void>;
+  /**
+   * The server-wide reap hook and mouse binding, and the mark on `session` that lets
+   * the binding act there. Best effort: a workspace is worth having without them.
+   */
+  installServerHooks: (session: string) => Promise<void>;
   loadGlobalConfig: () => Promise<LoadedConfig | undefined>;
   loadProjectConfig: (gitRoot: string) => Promise<LoadedConfig | undefined>;
   resolveLayout: (
@@ -47,7 +50,7 @@ export async function up(request: UpRequest, dependencies: UpDependencies): Prom
   const identity = createIdentity({ cwd, gitRoot, name: request.name });
 
   if (await dependencies.tmux.hasSession(identity.session)) {
-    await bestEffortInstallReapHook(dependencies);
+    await bestEffortInstallServerHooks(dependencies, identity.session);
     await dependencies.tmux.attach(identity.session);
     return;
   }
@@ -63,7 +66,7 @@ export async function up(request: UpRequest, dependencies: UpDependencies): Prom
     cwd: workspace,
   });
   try {
-    await bestEffortInstallReapHook(dependencies);
+    await bestEffortInstallServerHooks(dependencies, identity.session);
     await dependencies.tmux.setSessionTitle(identity.session);
     await dependencies.createLayout({
       tmux: dependencies.tmux,
@@ -119,11 +122,14 @@ async function resolveWorkspace(
   });
 }
 
-async function bestEffortInstallReapHook(dependencies: UpDependencies): Promise<void> {
+async function bestEffortInstallServerHooks(
+  dependencies: UpDependencies,
+  session: string,
+): Promise<void> {
   try {
-    await dependencies.installReapHook();
+    await dependencies.installServerHooks(session);
   } catch {
-    // Never trade the workspace for the cleanup hook: an implementation that
+    // Never trade the workspace for a hook: an implementation that
     // reports failures does so itself, before throwing.
   }
 }

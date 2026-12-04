@@ -26,6 +26,8 @@ import type { GitExec } from "./worktree.js";
 export interface RuntimeFileSystem {
   readFile: (path: string) => Promise<string>;
   exists: (path: string) => Promise<boolean>;
+  /** False for anything that cannot be stat'ed, not only for a missing path. */
+  isFile: (path: string) => Promise<boolean>;
   mkdir: (path: string) => Promise<void>;
   /** `flag: "wx"` fails on an existing file instead of replacing it. */
   writeFile: (path: string, contents: string, options?: { flag: "wx" }) => Promise<void>;
@@ -106,6 +108,13 @@ export function createNodeRuntime(): CliRuntime {
     fs: {
       readFile: (path) => readFileFromDisk(path, "utf8"),
       exists: fileExists,
+      isFile: async (path) => {
+        try {
+          return (await stat(path)).isFile();
+        } catch {
+          return false;
+        }
+      },
       mkdir: async (path) => {
         await mkdirDirectory(path, { recursive: true });
       },

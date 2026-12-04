@@ -38,8 +38,9 @@ half-specified run still stops for the confirmation.
 | `-l, --layout <name>` | `default`, `three-window`, `focused`, `full-stack`, or `none` |
 | `-p, --project` | write `.termwire.jsonc` in the Git root instead of the global config |
 | `-a, --agents <list>` | comma-separated `claude`, `codex`, `opencode`, or `none` |
+| `--mouse`, `--no-mouse` | turn [Option+click](#optionclick) on or off in the global config |
 | `-f, --force` | replace an existing config, or a skill file you own |
-| `-y, --yes` | never prompt: default layout, and no agents unless `--agents` says so |
+| `-y, --yes` | never prompt: default layout, and no agents or mouse unless a flag says so |
 
 ### The layout
 
@@ -48,7 +49,9 @@ you get is what is documented. A config that is already there is kept unless you
 name a layout: a run meant for the agents does not fail over a file nobody asked to
 replace. `--agents` without `--layout` leaves the configuration out of the run
 entirely, so such a run never creates one either. Naming one and passing `--force` replaces it through a temporary file
-and a single rename, so a crash cannot leave `up` reading half a config.
+and a single rename, so a crash cannot leave `up` reading half a config. A config
+that is a symlink is replaced where it points, and the `mouse.openPath` the old
+config carried goes into the new one in the same write.
 
 ### The skill
 
@@ -214,6 +217,55 @@ tmux show-hooks -g | grep TERMWIRE_REAP_HOOK   # e.g. session-closed[1]
 tmux set-hook -gu 'session-closed[1]'
 ```
 
+## Option+click
+
+With `"mouse": { "openPath": "M-MouseDown1Pane" }` in the global config, `up`
+binds Option+click in tmux: clicking `src/app.ts`, `src/app.ts:42` or
+`src/app.ts:42:7` in any pane of a workspace — agent output, test failures, `rg`
+results, a diff — opens the file in that workspace's Neovim at that line and
+focuses the editor, exactly like `termwire open`. Turn it on with
+`termwire install --mouse`, or answer yes when the interactive install asks.
+
+```jsonc
+{
+  "version": 1,
+  "mouse": { "openPath": "M-MouseDown1Pane" }, // or false to remove the binding
+}
+```
+
+- The key is a tmux mouse key with at least one modifier, written the way
+  `tmux list-keys` prints it: `M-MouseDown1Pane`, `C-MouseDown1Pane`,
+  `C-M-MouseUp1Pane`. It is global only: a project config with `mouse` is an
+  error, because a tmux binding belongs to the whole server.
+- tmux sees clicks only with `set -g mouse on` in your `~/.tmux.conf`. Termwire
+  never edits that file; the binding lives in the running server, and every `up`
+  brings it in line with the config — binding it, moving it to a new key, or
+  removing it once the key is `false` or gone.
+- A key that already carries a binding of yours is left alone, and `up` warns.
+  Ours is recognised by the `TERMWIRE_CLICK=1` marker in its command.
+- The binding only acts in a Termwire workspace. In any other tmux session the
+  click goes on to the application in the pane, as if the key were not bound. `up`
+  marks the workspace, so one started by an older version needs `termwire up` once.
+- Cmd+click is not an option in Ghostty: the terminal keeps it for its own links
+  and tmux never sees it. Hold Option instead.
+- The path is cut out of the clicked line by column, so dots, colons and slashes
+  stay in it. Quotes, backticks, brackets and trailing `.`, `,` or `)` are
+  dropped, and so is a diff's `a/` or `b/` when the file exists without it.
+  `src/app.ts:42:import` from `grep -n` and `src/app.ts(42,7)` from `tsc` open
+  line 42. A relative path is looked up from the pane's directory, then from the
+  workspace root; a diff path goes the other way round, because git prints it
+  from the repository root. `~/` is the home directory. Nothing opens unless the
+  result is an existing file.
+- A click on something that is not a file, or while the editor is gone, does
+  nothing on screen and appends one line to
+  `$XDG_STATE_HOME/termwire/click.log` (`~/.local/state/termwire/click.log`).
+  Only a binding that can no longer start Termwire, after a Node version was
+  removed say, shows a message in the tmux status line: run `termwire up` again.
+- The clicked line is screen text anyone could have printed. tmux escapes it with
+  `#{q:mouse_line}` before the shell sees it, and Termwire treats it as data only.
+- Not handled: a path wrapped onto the next screen line, `file://` URLs and OSC 8
+  hyperlinks.
+
 ## `open`
 
 ```bash
@@ -276,8 +328,9 @@ default is used.
 ### Schema
 
 Each configuration root is an object with required numeric `"version": 1`,
-optional nonempty-string `"$schema"` for future compatibility, and optional
-`windows`; unknown keys are rejected at every level. `windows`, when provided,
+optional nonempty-string `"$schema"` for future compatibility, optional
+`windows`, and, in the global config only, optional `mouse` (see
+[Option+click](#optionclick)); unknown keys are rejected at every level. `windows`, when provided,
 is a nonempty array of uniquely named window objects. Each window has only
 `name` and a nonempty `panes` array. Pane ids are nonempty and unique within
 their window.
@@ -520,6 +573,8 @@ while preserving the original failure.
   workspace with tmux after creation.
 - Closing a workspace session kills the processes it started, through the global
   tmux `session-closed` hook that `up` installs.
+- With `mouse.openPath` set, `up` also binds that key in tmux's root table to the
+  hidden `termwire _click` command, which opens the clicked path.
 - `open <target>` resolves the path, checks that Neovim answers on the socket,
   opens the file, then focuses the editor pane when one is known.
 - `install` writes files and reads directories; it starts no process of its own and

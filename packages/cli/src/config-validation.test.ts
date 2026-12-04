@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { LayoutConfig } from "./config-schema.js";
-import { resolveLayout } from "./config-validation.js";
+import { resolveLayout, resolveMouseKey } from "./config-validation.js";
 
 const globalWindows: LayoutConfig["windows"] = [
   { name: "global", panes: [{ id: "editor", role: "editor" }] },
@@ -288,4 +288,28 @@ test.each([["returned pane command"]])("does not leak mutations through %s", (_c
 
   expect(sourceConfig.value).toEqual({ version: 1, ...expected });
   expect(resolveLayout(sourceConfig)).toEqual(expected);
+});
+
+test.each([
+  ["no config", undefined, undefined],
+  ["no mouse key", { version: 1 }, undefined],
+  ["a mouse key", { version: 1, mouse: { openPath: "M-MouseDown1Pane" } }, "M-MouseDown1Pane"],
+  ["a disabled mouse key", { version: 1, mouse: { openPath: false } }, undefined],
+])("resolves the mouse key from %s", (_caseName, value, expected) => {
+  const config = value === undefined ? undefined : { source: "/home/config.jsonc", value };
+  expect(resolveMouseKey(config)).toBe(expected);
+});
+
+test("rejects an invalid mouse key with its path", () => {
+  const value = { version: 1, mouse: { openPath: "x" } };
+  expect(() => resolveMouseKey({ source: "/home/config.jsonc", value })).toThrow(
+    "/home/config.jsonc: $.mouse.openPath: must be a tmux mouse key",
+  );
+});
+
+test("rejects a mouse key in the project config, because the binding is server-wide", () => {
+  const value = { version: 1, mouse: { openPath: "M-MouseDown1Pane" } };
+  expect(() => resolveLayout(undefined, { source: "/repo/.termwire.jsonc", value })).toThrow(
+    "/repo/.termwire.jsonc: $.mouse: is only allowed in the global config",
+  );
 });

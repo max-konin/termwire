@@ -6,7 +6,6 @@ import {
   type KillOutcome,
   parseTmuxServerPid,
   type ReapSignal,
-  reapLogPath,
   reapSession,
   selectTargets,
 } from "./reap.js";
@@ -307,15 +306,5 @@ describe("formatReapReport", () => {
     expect(
       formatReapFailure("repo-dev", new Error("ps failed:\n  exit 1"), "2026-09-28T10:00:00.000Z"),
     ).toBe("2026-09-28T10:00:00.000Z session=repo-dev error=ps failed: exit 1\n");
-  });
-});
-
-describe("reapLogPath", () => {
-  test.each([
-    [{ XDG_STATE_HOME: "/state" }, "/state/termwire/reap.log"],
-    [{ XDG_STATE_HOME: "relative" }, "/home/user/.local/state/termwire/reap.log"],
-    [{}, "/home/user/.local/state/termwire/reap.log"],
-  ])("resolves %o", (env, expected) => {
-    expect(reapLogPath({ env, homedir: () => "/home/user" })).toBe(expected);
   });
 });

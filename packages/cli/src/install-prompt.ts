@@ -86,6 +86,15 @@ export function createClackPrompter({ columns }: ClackPrompterOptions): InstallP
       return isCancel(answer) ? cancelled() : answer;
     },
 
+    async mouse({ enabled }) {
+      const answer = await confirm({
+        message: "Open paths in the editor on Option+click?",
+        initialValue: enabled,
+      });
+
+      return isCancel(answer) ? cancelled() : answer;
+    },
+
     async replace({ path }) {
       const answer = await confirm({
         message: `Replace ${path}?`,

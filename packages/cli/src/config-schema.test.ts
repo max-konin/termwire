@@ -4,6 +4,10 @@ import { configV1Schema } from "./config-schema.js";
 test.each([
   ["version-only config", { version: 1 }],
   ["config with schema marker", { version: 1, $schema: "termwire-layout" }],
+  ["mouse key", { version: 1, mouse: { openPath: "M-MouseDown1Pane" } }],
+  ["mouse key with two modifiers", { version: 1, mouse: { openPath: "C-M-MouseUp1Pane" } }],
+  ["disabled mouse", { version: 1, mouse: { openPath: false } }],
+  ["empty mouse", { version: 1, mouse: {} }],
 ])("accepts a valid %s", (_caseName, value) => {
   expect(configV1Schema.safeParse(value).success).toBe(true);
 });
@@ -54,6 +58,11 @@ test.each([
     "high percent",
     { version: 1, windows: [{ name: "editor", panes: [{ id: "shell", sizePercent: 100 }] }] },
   ],
+  ["unknown mouse key", { version: 1, mouse: { openPath: "M-MouseDown1Pane", extra: 1 } }],
+  ["mouse key without a modifier", { version: 1, mouse: { openPath: "MouseDown1Pane" } }],
+  ["keyboard key", { version: 1, mouse: { openPath: "M-x" } }],
+  ["modifiers out of order", { version: 1, mouse: { openPath: "M-C-MouseDown1Pane" } }],
+  ["mouse enabled with true", { version: 1, mouse: { openPath: true } }],
 ])("rejects an invalid config with %s", (_caseName, value) => {
   expect(configV1Schema.safeParse(value).success).toBe(false);
 });

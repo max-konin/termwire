@@ -1,4 +1,3 @@
-import { isAbsolute, join } from "node:path";
 import type { ProcessScan, ProcessScanner } from "./process-scan.js";
 
 export type ReapSignal = "SIGTERM" | "SIGKILL" | 0;
@@ -154,19 +153,6 @@ const whitespaceRun = /\s+/g;
 export function formatReapFailure(session: string, error: unknown, timestamp: string): string {
   const message = error instanceof Error ? error.message : String(error);
   return `${timestamp} session=${session} error=${message.replace(whitespaceRun, " ")}\n`;
-}
-
-/** `run-shell` output goes nowhere, so every reap records what it did here. */
-export function reapLogPath(dependencies: {
-  env: Record<string, string | undefined>;
-  homedir: () => string;
-}): string {
-  const xdgStateHome = dependencies.env.XDG_STATE_HOME;
-  const stateHome =
-    xdgStateHome && isAbsolute(xdgStateHome)
-      ? xdgStateHome
-      : join(dependencies.homedir(), ".local", "state");
-  return join(stateHome, "termwire", "reap.log");
 }
 
 function formatPids(pids: readonly number[]): string {

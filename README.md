@@ -159,6 +159,13 @@ Register it from inside a Termwire shell, so the server inherits the socket, and
 point it at the installed binary rather than `npx -y @termwire/mcp`: a package
 runner stays alive beside every server it launched.
 
+### Option+click
+
+`termwire install --mouse` makes Option+click on `src/app.ts:42` in any pane —
+agent output, test failures, `rg` — open the file at that line in the workspace
+Neovim. It needs `set -g mouse on` in tmux; Cmd+click does not work in Ghostty,
+which keeps it for itself. See [the CLI README](packages/cli/README.md#optionclick).
+
 ## Layouts
 
 A new session uses the default editor-and-shell layout unless a JSONC file says
