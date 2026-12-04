@@ -7,6 +7,7 @@ import {
   findAgentDefinition,
   skillName,
 } from "./agents.js";
+import { isMouseEnabled, setMouseEnabled } from "./mouse-config.js";
 import { skillMarker } from "./skill.js";
 
 import { findLayoutTemplate, type LayoutTemplate, layoutTemplates } from "./templates.js";
@@ -19,6 +20,8 @@ export interface InstallRequest {
   layout?: string;
   project?: boolean;
   agents?: readonly AgentId[];
+  /** Option+click in the global config: on, off, or left as it is when undefined. */
+  mouse?: boolean;
   force?: boolean;
   yes?: boolean;
 }
@@ -45,6 +48,8 @@ export interface InstallPrompter {
     exists: boolean;
   }) => Promise<InstallLayoutChoice | undefined>;
   agents: (options: { candidates: AgentCandidate[] }) => Promise<readonly AgentId[] | undefined>;
+  /** `enabled` is the current setting, offered as the default answer. */
+  mouse: (options: { enabled: boolean }) => Promise<boolean | undefined>;
   /** Asked only when a config is already there and no --force settled it. */
   replace: (options: { path: string }) => Promise<boolean | undefined>;
   confirm: (options: { summary: string[] }) => Promise<boolean | undefined>;
@@ -103,7 +108,7 @@ export async function install(
 
   if (!interactive && !hasExplicitRequest(request)) {
     throw new Error(
-      "install has nothing to do and no terminal to ask: pass --yes, --layout or --agents",
+      "install has nothing to do and no terminal to ask: pass --yes, --layout, --agents or --mouse",
     );
   }
 
@@ -137,13 +142,75 @@ export async function install(
   );
   if (agents === undefined) return cancelled;
 
+  const mouse = await resolveMouse(request, dependencies, interactive, asked);
+  if (mouse === undefined) return cancelled;
+
   if (interactive && dependencies.prompt && asked.any) {
-    const summary = planSummary({ configPath, layout, exists, force, agents });
+    const summary = planSummary({ configPath, layout, exists, force, agents, mouse });
     const accepted = await dependencies.prompt.confirm({ summary });
     if (accepted === undefined || !accepted) return cancelled;
   }
 
-  return await apply({ configPath, layout, force, agents, skill }, dependencies);
+  return await apply({ configPath, layout, force, agents, skill, mouse }, dependencies);
+}
+
+/** `leave` keeps whatever the global config says now. */
+type MouseChoice = boolean | "leave";
+
+/**
+ * Like agents, Option+click is never turned on by a default: `--yes` alone leaves it
+ * as it is, and only `--mouse` or a yes to the question turns it on. The question joins
+ * a run that is asking anyway, so flags that settled everything else never block.
+ */
+async function resolveMouse(
+  request: InstallRequest,
+  dependencies: InstallDependencies,
+  interactive: boolean,
+  asked: { any: boolean },
+): Promise<MouseChoice | undefined> {
+  if (request.mouse !== undefined) return request.mouse;
+  if (!interactive || dependencies.prompt === undefined || !asked.any) return "leave";
+
+  const enabled = isMouseEnabled(await readGlobalConfig(dependencies));
+  return await dependencies.prompt.mouse({ enabled });
+}
+
+async function readGlobalConfig(dependencies: InstallDependencies): Promise<string | undefined> {
+  const path = dependencies.globalConfigPath();
+  return (await dependencies.pathExists(path)) ? await dependencies.readFile(path) : undefined;
+}
+
+/**
+ * Edits one key of the global config, which is the only one `up` reads it from,
+ * whichever config the layout went to. It runs after the layout, so a layout that
+ * just replaced the file keeps the setting.
+ */
+async function applyMouse(
+  enabled: boolean,
+  result: InstallResult,
+  dependencies: InstallDependencies,
+): Promise<void> {
+  try {
+    dependencies.write(await writeMouse(enabled, dependencies));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    result.failures.push(message);
+    dependencies.write(`Option+click not changed: ${message}\n`);
+  }
+}
+
+/** Turns Option+click on or off in the global config and says what happened. */
+async function writeMouse(enabled: boolean, dependencies: InstallDependencies): Promise<string> {
+  const path = dependencies.globalConfigPath();
+  const state = enabled ? "on" : "off";
+  const current = await readGlobalConfig(dependencies);
+  const next = setMouseEnabled(current, enabled, path);
+  if (next === current || next === undefined) {
+    return `Option+click is already ${state} in ${path}\n`;
+  }
+
+  await dependencies.writeConfig({ path, contents: next, force: true });
+  return `Turned Option+click ${state} in ${path}; it applies on the next \`termwire up\`\n`;
 }
 
 /**
@@ -188,7 +255,12 @@ function isInteractive(request: InstallRequest, dependencies: InstallDependencie
 }
 
 function hasExplicitRequest(request: InstallRequest): boolean {
-  return request.yes === true || request.layout !== undefined || request.agents !== undefined;
+  return (
+    request.yes === true ||
+    request.layout !== undefined ||
+    request.agents !== undefined ||
+    request.mouse !== undefined
+  );
 }
 
 async function resolveConfigPath(
@@ -222,9 +294,9 @@ async function resolveLayout(
     return template.id;
   }
 
-  // Asked for agents and nothing else: do not create a config nobody mentioned.
+  // Asked for agents or the mouse and nothing else: do not create a layout nobody mentioned.
   if (!interactive || dependencies.prompt === undefined) {
-    return request.agents === undefined ? "default" : noLayout;
+    return request.agents === undefined && request.mouse === undefined ? "default" : noLayout;
   }
 
   asked.any = true;
@@ -378,8 +450,13 @@ function planSummary(plan: {
   exists: boolean;
   force: boolean;
   agents: readonly AgentPlan[];
+  mouse: MouseChoice;
 }): string[] {
   const lines: string[] = [];
+
+  if (plan.mouse !== "leave") {
+    lines.push(`Option+click opens paths: ${plan.mouse ? "on" : "off"}`);
+  }
 
   if (plan.layout === noLayout) {
     lines.push("Layout: leave the configuration alone");
@@ -417,6 +494,7 @@ async function apply(
     force: boolean;
     agents: readonly AgentPlan[];
     skill: Skill;
+    mouse: MouseChoice;
   },
   dependencies: InstallDependencies,
 ): Promise<InstallResult> {
@@ -445,6 +523,8 @@ async function apply(
       dependencies.write(`Config not written: ${message}\n`);
     }
   }
+
+  if (plan.mouse !== "leave") await applyMouse(plan.mouse, result, dependencies);
 
   for (const agent of plan.agents) {
     result.agents.push(await runAgentPlan(agent, plan.skill, dependencies));

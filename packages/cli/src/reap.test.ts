@@ -4,9 +4,9 @@ import {
   formatReapFailure,
   formatReapReport,
   type KillOutcome,
+  logPath,
   parseTmuxServerPid,
   type ReapSignal,
-  reapLogPath,
   reapSession,
   selectTargets,
 } from "./reap.js";
@@ -310,12 +310,19 @@ describe("formatReapReport", () => {
   });
 });
 
-describe("reapLogPath", () => {
+describe("logPath", () => {
   test.each([
     [{ XDG_STATE_HOME: "/state" }, "/state/termwire/reap.log"],
     [{ XDG_STATE_HOME: "relative" }, "/home/user/.local/state/termwire/reap.log"],
     [{}, "/home/user/.local/state/termwire/reap.log"],
   ])("resolves %o", (env, expected) => {
-    expect(reapLogPath({ env, homedir: () => "/home/user" })).toBe(expected);
+    expect(logPath({ env, homedir: () => "/home/user" }, "reap.log")).toBe(expected);
+  });
+
+  test("names the click log beside the reap log", () => {
+    const env = { XDG_STATE_HOME: "/state" };
+    expect(logPath({ env, homedir: () => "/home/user" }, "click.log")).toBe(
+      "/state/termwire/click.log",
+    );
   });
 });

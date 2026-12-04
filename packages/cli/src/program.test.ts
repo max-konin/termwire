@@ -5,10 +5,12 @@ import type { createTmux as createTmuxAdapter } from "@termwire/tmux";
 import type { DownRequest, DownResult } from "./down.js";
 import type { Exec } from "./exec.js";
 import type { InstallPrompter, InstallRequest, InstallResult } from "./install.js";
+import { clickMarker, createClickCommand } from "./mouse-binding.js";
 import type { OpenRequest, OpenResult } from "./open.js";
 import type { SessionScanner } from "./process-scan.js";
 import { createDarwinScanner } from "./process-scan-darwin.js";
 import {
+  createClick,
   createDown,
   createInstall,
   createLs,
@@ -50,6 +52,7 @@ function createCommandStubs(overrides: Partial<ProgramDependencies> = {}): Progr
     }),
     open: createOpenStub(),
     reap: createReapStub(),
+    click: mock<ProgramDependencies["click"]>().mockResolvedValue(),
     install: createInstallStub(),
     homedir: () => "/home/user",
     version: "1.2.3",
@@ -76,6 +79,7 @@ function createTestRuntime(
     fs: {
       readFile: async () => "",
       exists: async () => false,
+      isFile: async () => false,
       mkdir: async () => {},
       writeFile: async () => {},
       rename: async () => {},
@@ -258,7 +262,7 @@ test("presents up failures without a stack trace", async () => {
   expect(writeError).toHaveBeenCalledWith("termwire: worktree requires a Git repository\n");
 });
 
-test("does not read config files when attaching an existing runtime session", async () => {
+test("reads only the global config, for the mouse binding, when attaching", async () => {
   const hasSession = mock<TmuxAdapter["hasSession"]>().mockResolvedValue(true);
   const attach = mock<TmuxAdapter["attach"]>().mockResolvedValue();
   const pathExists = mock<(path: string) => Promise<boolean>>().mockResolvedValue(true);
@@ -275,8 +279,7 @@ test("does not read config files when attaching an existing runtime session", as
   await runtimeUp({ name: "dev" });
 
   expect(attach).toHaveBeenCalledWith("repo-dev");
-  expect(pathExists).not.toHaveBeenCalled();
-  expect(readFile).not.toHaveBeenCalled();
+  expect(readFile.mock.calls).toEqual([["/xdg/termwire/config.jsonc"]]);
 });
 
 test("reads global then project config for a new runtime session", async () => {
@@ -311,7 +314,12 @@ test("reads global then project config for a new runtime session", async () => {
 
   await runtimeUp({ name: "dev" });
 
-  expect(readFile.mock.calls).toEqual([["/xdg/termwire/config.jsonc"], ["/repo/.termwire.jsonc"]]);
+  // The third read is the mouse binding's, after the session exists.
+  expect(readFile.mock.calls).toEqual([
+    ["/xdg/termwire/config.jsonc"],
+    ["/repo/.termwire.jsonc"],
+    ["/xdg/termwire/config.jsonc"],
+  ]);
 });
 
 test("wires runtime requests through Git discovery and existing-session attach", async () => {
@@ -337,7 +345,7 @@ test("wires runtime requests through Git discovery and existing-session attach",
   expect(hasSession).toHaveBeenCalledWith("repo-dev");
   expect(attach).toHaveBeenCalledWith("repo-dev");
   expect(mkdir).not.toHaveBeenCalled();
-  expect(pathExists).not.toHaveBeenCalled();
+  expect(pathExists.mock.calls).toEqual([["/home/user/.config/termwire/config.jsonc"]]);
   expect(unlink).not.toHaveBeenCalled();
 });
 
@@ -604,6 +612,7 @@ test("installs the cleanup hook with absolute runtime paths", async () => {
     attach: mock<TmuxAdapter["attach"]>().mockResolvedValue(),
     showHooks,
     setHook,
+    listKeys: mock<TmuxAdapter["listKeys"]>().mockResolvedValue([]),
   } as unknown as TmuxAdapter;
   const warn = mock<(message: string) => void>();
 
@@ -632,6 +641,177 @@ test("installs the cleanup hook with absolute runtime paths", async () => {
     append: true,
   });
   expect(warn).not.toHaveBeenCalled();
+});
+
+function createMouseTmux(bindings: Awaited<ReturnType<TmuxAdapter["listKeys"]>>) {
+  return {
+    hasSession: mock<TmuxAdapter["hasSession"]>().mockResolvedValue(true),
+    attach: mock<TmuxAdapter["attach"]>().mockResolvedValue(),
+    showHooks: mock<TmuxAdapter["showHooks"]>().mockResolvedValue([]),
+    setHook: mock<TmuxAdapter["setHook"]>().mockResolvedValue(),
+    listKeys: mock<TmuxAdapter["listKeys"]>().mockResolvedValue(bindings),
+    bindKey: mock<TmuxAdapter["bindKey"]>().mockResolvedValue(),
+    unbindKey: mock<TmuxAdapter["unbindKey"]>().mockResolvedValue(),
+  };
+}
+
+function createMouseUp(tmux: ReturnType<typeof createMouseTmux>, config: string, warn = mock()) {
+  return createUp(
+    createTestRuntime({
+      tmux: tmux as unknown as TmuxAdapter,
+      git: mock<GitExec>().mockResolvedValue({ exitCode: 0, stdout: "/repo\n", stderr: "" }),
+      host: { env: { XDG_CONFIG_HOME: "/xdg" }, writeError: warn },
+      fs: {
+        exists: async (path) => path === "/xdg/termwire/config.jsonc",
+        readFile: async () => config,
+      },
+    }),
+  );
+}
+
+test("binds the mouse key the global config names", async () => {
+  const tmux = createMouseTmux([]);
+  const warn = mock<(message: string) => void>();
+
+  await createMouseUp(
+    tmux,
+    '{ "version": 1, "mouse": { "openPath": "M-MouseDown1Pane" } }',
+    warn,
+  )({ name: "dev" });
+
+  expect(tmux.bindKey).toHaveBeenCalledWith({
+    table: "root",
+    key: "M-MouseDown1Pane",
+    command: createClickCommand({
+      execPath: "/usr/local/bin/node",
+      scriptPath: "/opt/termwire/bin/termwire.js",
+    }),
+  });
+  expect(warn).not.toHaveBeenCalled();
+});
+
+test("warns instead of replacing a mouse key someone else bound", async () => {
+  const tmux = createMouseTmux([{ key: "M-MouseDown1Pane", command: "display-menu" }]);
+  const warn = mock<(message: string) => void>();
+
+  await createMouseUp(
+    tmux,
+    '{ "version": 1, "mouse": { "openPath": "M-MouseDown1Pane" } }',
+    warn,
+  )({ name: "dev" });
+
+  expect(tmux.bindKey).not.toHaveBeenCalled();
+  expect(warn.mock.calls[0]?.[0]).toContain("tmux already binds M-MouseDown1Pane");
+  expect(tmux.attach).toHaveBeenCalledWith("repo-dev");
+});
+
+test("removes its mouse binding once the config turns it off", async () => {
+  const tmux = createMouseTmux([
+    { key: "M-MouseDown1Pane", command: `run-shell "${clickMarker}"` },
+  ]);
+
+  await createMouseUp(tmux, '{ "version": 1, "mouse": { "openPath": false } }')({ name: "dev" });
+
+  expect(tmux.unbindKey).toHaveBeenCalledWith({ table: "root", key: "M-MouseDown1Pane" });
+  expect(tmux.bindKey).not.toHaveBeenCalled();
+});
+
+test("warns about an invalid mouse key and still attaches", async () => {
+  const tmux = createMouseTmux([]);
+  const warn = mock<(message: string) => void>();
+
+  await createMouseUp(
+    tmux,
+    '{ "version": 1, "mouse": { "openPath": "x" } }',
+    warn,
+  )({
+    name: "dev",
+  });
+
+  expect(warn.mock.calls[0]?.[0]).toContain("termwire: mouse binding not updated:");
+  expect(tmux.attach).toHaveBeenCalledWith("repo-dev");
+});
+
+test("routes the hidden click command, empty screen line included, and keeps it out of help", async () => {
+  const click = mock<ProgramDependencies["click"]>().mockResolvedValue();
+  const writeOutput = mock<(message: string) => void>();
+
+  expect(
+    await runCommands(
+      ["_click", "repo-dev", "/repo/pkg", "/repo", "4", ""],
+      createCommandStubs({ click, writeOutput }),
+    ),
+  ).toBe(0);
+  expect(click).toHaveBeenCalledWith({
+    session: "repo-dev",
+    paneCwd: "/repo/pkg",
+    root: "/repo",
+    x: "4",
+    text: "",
+  });
+
+  await runCommands(["--help"], createCommandStubs({ click, writeOutput }));
+  expect(writeOutput.mock.calls.join("")).not.toContain("_click");
+});
+
+test("opens a clicked path through the clicked session's editor and logs it", async () => {
+  const showEnvironment = mock<TmuxAdapter["showEnvironment"]>().mockResolvedValue({
+    TERMWIRE_SESSION: "repo-dev",
+    TERMWIRE_SOCKET: "/tmp/termwire/repo-dev.sock",
+    TERMWIRE_EDITOR_PANE: "%3",
+  });
+  const selectWindow = mock<TmuxAdapter["selectWindow"]>().mockResolvedValue();
+  const selectPane = mock<TmuxAdapter["selectPane"]>().mockResolvedValue();
+  const openFile = mock<NvimAdapter["openFile"]>().mockResolvedValue();
+  const appendFile = mock<(path: string, contents: string) => Promise<void>>().mockResolvedValue();
+  const runtimeClick = createClick(
+    createTestRuntime({
+      tmux: { showEnvironment, selectWindow, selectPane } as unknown as TmuxAdapter,
+      nvim: { isRunning: async () => true, openFile } as unknown as NvimAdapter,
+      fs: { isFile: async (path) => path === "/repo/src/app.ts", appendFile },
+      host: { env: { XDG_STATE_HOME: "/state" } },
+    }),
+  );
+
+  await runtimeClick({
+    session: "repo-dev",
+    paneCwd: "/repo",
+    root: "/repo",
+    x: "5",
+    text: "  at src/app.ts:42:7",
+  });
+
+  expect(showEnvironment).toHaveBeenCalledWith("repo-dev");
+  expect(openFile).toHaveBeenCalledWith("/tmp/termwire/repo-dev.sock", "/repo/src/app.ts", 42);
+  expect(selectPane).toHaveBeenCalledWith("%3");
+  expect(appendFile).toHaveBeenCalledWith(
+    "/state/termwire/click.log",
+    "2026-09-28T10:00:00.000Z repo-dev: opened /repo/src/app.ts:42\n",
+  );
+});
+
+test("logs a click that fails instead of throwing it into tmux", async () => {
+  const appendFile = mock<(path: string, contents: string) => Promise<void>>().mockResolvedValue();
+  const runtimeClick = createClick(
+    createTestRuntime({
+      tmux: {
+        showEnvironment: async () => ({ TERMWIRE_SESSION: "repo-dev", TERMWIRE_SOCKET: "/s" }),
+      } as unknown as TmuxAdapter,
+      nvim: { isRunning: async () => false } as unknown as NvimAdapter,
+      fs: { isFile: async () => true, appendFile },
+      host: { env: { XDG_STATE_HOME: "/state" } },
+    }),
+  );
+
+  await runtimeClick({
+    session: "repo-dev",
+    paneCwd: "/repo",
+    root: "/repo",
+    x: "0",
+    text: "a.ts",
+  });
+
+  expect(appendFile.mock.calls[0]?.[1]).toContain("repo-dev: nvim is not responding on socket /s");
 });
 
 test.each([

@@ -90,7 +90,7 @@ function hookTarget(entry: HookEntry): string {
  * escapes inside double quotes, and then `sh`. Quoting characters would have to
  * survive both, so they are rejected instead of escaped twice.
  */
-function shellQuote(value: string, label: string): string {
+export function shellQuote(value: string, label: string): string {
   if (value.trim().length === 0) {
     throw new Error(`${label} must not be empty`);
   }

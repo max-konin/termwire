@@ -92,6 +92,13 @@
   `#{q:hook_session_name}`; the hook is global, so it fires for session names
   Termwire never sanitized, and `#{q:}` is what escapes them for `sh`. Reap logs go
   to `$XDG_STATE_HOME/termwire/reap.log`, as the tmux server's environment sees it.
+- With `mouse.openPath` in the global config, `up` binds that key in tmux's root table
+  to the hidden `termwire _click`, marked by `TERMWIRE_CLICK=1`, and removes our
+  binding from any other key; a key bound by someone else is warned about, never
+  replaced. The command is `run-shell -b -t =` so formats expand for the clicked pane.
+  Each value is written `""#{q:format}`: the `q` escapes screen text for `sh`, and the
+  empty `""` keeps an empty expansion as one argument without quoting the escaped text.
+  `_click` never fails visibly; it logs one line to `$XDG_STATE_HOME/termwire/click.log`.
 - Keep adapters testable through injectable `exec`; tests must not require real tmux or Neovim
   binaries.
 - `packages/cli/src/runtime.ts` is where the CLI binds the filesystem, child processes, and

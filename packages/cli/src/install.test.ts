@@ -40,6 +40,7 @@ function createPrompter(answers: {
   layout?: Awaited<ReturnType<InstallPrompter["layout"]>>;
   agents?: Awaited<ReturnType<InstallPrompter["agents"]>>;
   replace?: Awaited<ReturnType<InstallPrompter["replace"]>>;
+  mouse?: Awaited<ReturnType<InstallPrompter["mouse"]>>;
   confirm?: Awaited<ReturnType<InstallPrompter["confirm"]>>;
 }): InstallPrompter {
   // `in` rather than `??`, so an explicit undefined can stand for a cancellation.
@@ -52,6 +53,9 @@ function createPrompter(answers: {
     ),
     replace: mock<InstallPrompter["replace"]>().mockResolvedValue(
       "replace" in answers ? answers.replace : true,
+    ),
+    mouse: mock<InstallPrompter["mouse"]>().mockResolvedValue(
+      "mouse" in answers ? answers.mouse : false,
     ),
     confirm: mock<InstallPrompter["confirm"]>().mockResolvedValue(
       "confirm" in answers ? answers.confirm : true,
@@ -191,6 +195,7 @@ test("shows the plan before anything is written", async () => {
   await install({}, dependencies);
 
   expect(confirm.mock.calls[0]?.[0].summary).toEqual([
+    "Option+click opens paths: off",
     `Layout: default — write ${globalPath}`,
     `Claude Code: write ${claudeSkill}`,
   ]);
@@ -212,7 +217,7 @@ test("refuses to guess with no terminal and no flags", async () => {
   const dependencies = createDependencies();
 
   await expect(install({} as InstallRequest, dependencies)).rejects.toThrow(
-    "pass --yes, --layout or --agents",
+    "pass --yes, --layout, --agents or --mouse",
   );
 });
 
@@ -535,4 +540,173 @@ test("reports an unreadable existing skill instead of calling it the user's own"
 
   expect(result.agents[0]?.outcome).toBe("failed");
   expect(result.failures[0]).toContain("permission denied");
+});
+
+const mouseOn = '"openPath": "M-MouseDown1Pane"';
+
+/** A filesystem with only the given files, written through `writeConfig`. */
+function createFiles(files: Record<string, string>) {
+  return {
+    pathExists: async (path: string) => path in files || (await everyAgentPresent(path)),
+    readFile: async (path: string) => {
+      const contents = files[path];
+      if (contents === undefined) throw new Error(`ENOENT: ${path}`);
+      return contents;
+    },
+    writeConfig: mock<InstallDependencies["writeConfig"]>(async ({ path, contents }) => {
+      files[path] = contents;
+    }),
+  };
+}
+
+test("asks about Option+click, defaulting to no, and writes nothing on no", async () => {
+  const prompt = createPrompter({ layout: "none" });
+  const dependencies = createDependencies({ isTerminal: true, prompt });
+
+  await install({}, dependencies);
+
+  expect(prompt.mouse).toHaveBeenCalledWith({ enabled: false });
+  expect(writes(dependencies)).toEqual([]);
+});
+
+test("offers the current setting as the default answer", async () => {
+  const prompt = createPrompter({ layout: "none", mouse: true });
+  const files: Record<string, string> = {
+    [globalPath]: `{ "version": 1, "mouse": { ${mouseOn} } }`,
+  };
+  const dependencies = createDependencies({ isTerminal: true, prompt, ...createFiles(files) });
+
+  await install({}, dependencies);
+
+  expect(prompt.mouse).toHaveBeenCalledWith({ enabled: true });
+  expect(writes(dependencies)).toEqual([]);
+});
+
+test("turns Option+click on in a new global config when the user says yes", async () => {
+  const prompt = createPrompter({ layout: "none", mouse: true });
+  const files: Record<string, string> = {};
+  const dependencies = createDependencies({ isTerminal: true, prompt, ...createFiles(files) });
+
+  await install({}, dependencies);
+
+  expect(prompt.confirm).toHaveBeenCalledWith({
+    summary: expect.arrayContaining(["Option+click opens paths: on"]),
+  });
+  expect(files[globalPath]).toContain(mouseOn);
+  expect(output(dependencies)).toContain("Turned Option+click on");
+});
+
+test("--mouse keeps the comments and layout of an existing config", async () => {
+  const existing =
+    '// mine\n{\n  "version": 1, // v\n  "windows": [{ "name": "x", "panes": [] }],\n}\n';
+  const files: Record<string, string> = { [globalPath]: existing };
+  const dependencies = createDependencies(createFiles(files));
+
+  const result = await install({ mouse: true }, dependencies);
+
+  expect(result.failures).toEqual([]);
+  expect(files[globalPath]).toStartWith("// mine\n{\n");
+  expect(files[globalPath]).toEndWith(
+    '  "version": 1, // v\n  "windows": [{ "name": "x", "panes": [] }],\n}\n',
+  );
+  expect(files[globalPath]).toContain(mouseOn);
+  expect(writes(dependencies)).toEqual([
+    expect.objectContaining({ path: globalPath, force: true }),
+  ]);
+});
+
+test("--mouse alone writes no layout", async () => {
+  const files: Record<string, string> = {};
+  const dependencies = createDependencies(createFiles(files));
+
+  const result = await install({ mouse: true }, dependencies);
+
+  expect(result.configWritten).toBe(false);
+  expect(writes(dependencies).map((write) => write.path)).toEqual([globalPath]);
+});
+
+test("--no-mouse turns it off and keeps a key the user chose", async () => {
+  const files: Record<string, string> = {
+    [globalPath]: '{ "version": 1, "mouse": { "openPath": "C-MouseDown1Pane" } }',
+  };
+  const dependencies = createDependencies(createFiles(files));
+
+  await install({ mouse: false }, dependencies);
+  expect(files[globalPath]).toContain('"openPath": false');
+
+  await install({ mouse: true }, dependencies);
+  expect(files[globalPath]).toContain(mouseOn);
+});
+
+test("--mouse leaves a custom key that is already on", async () => {
+  const config = '{ "version": 1, "mouse": { "openPath": "C-MouseDown1Pane" } }';
+  const files: Record<string, string> = { [globalPath]: config };
+  const dependencies = createDependencies(createFiles(files));
+
+  await install({ mouse: true }, dependencies);
+
+  expect(writes(dependencies)).toEqual([]);
+  expect(output(dependencies)).toContain("already on");
+});
+
+test("--no-mouse creates no config when there is none", async () => {
+  const dependencies = createDependencies(createFiles({}));
+
+  await install({ mouse: false }, dependencies);
+
+  expect(writes(dependencies)).toEqual([]);
+});
+
+test("--yes without --mouse never turns Option+click on", async () => {
+  const prompt = createPrompter({});
+  const files: Record<string, string> = {};
+  const dependencies = createDependencies({ isTerminal: true, prompt, ...createFiles(files) });
+
+  await install({ yes: true }, dependencies);
+
+  expect(prompt.mouse).not.toHaveBeenCalled();
+  expect(files[globalPath]).not.toContain("mouse");
+});
+
+test("--mouse goes to the global config even with --project", async () => {
+  const files: Record<string, string> = {};
+  const dependencies = createDependencies(createFiles(files));
+
+  await install({ project: true, layout: "default", mouse: true }, dependencies);
+
+  expect(writes(dependencies).map((write) => write.path)).toEqual([
+    "/repo/.termwire.jsonc",
+    globalPath,
+  ]);
+  expect(files["/repo/.termwire.jsonc"]).not.toContain("mouse");
+});
+
+test("applies --mouse after a replaced layout, so the setting survives it", async () => {
+  const files: Record<string, string> = { [globalPath]: '{ "version": 1 }' };
+  const dependencies = createDependencies(createFiles(files));
+
+  await install({ layout: "focused", force: true, mouse: true }, dependencies);
+
+  expect(files[globalPath]).toContain('"name": "work"');
+  expect(files[globalPath]).toContain(mouseOn);
+});
+
+test("refuses to edit a global config that does not parse", async () => {
+  const files: Record<string, string> = { [globalPath]: '{ "version": 1, ' };
+  const dependencies = createDependencies(createFiles(files));
+
+  const result = await install({ mouse: true }, dependencies);
+
+  expect(result.failures[0]).toContain("is not valid JSONC");
+  expect(writes(dependencies)).toEqual([]);
+});
+
+test("changes nothing when the mouse question is cancelled", async () => {
+  const prompt = createPrompter({ layout: "default", mouse: undefined });
+  const dependencies = createDependencies({ isTerminal: true, prompt });
+
+  const result = await install({}, dependencies);
+
+  expect(result.cancelled).toBe(true);
+  expect(writes(dependencies)).toEqual([]);
 });

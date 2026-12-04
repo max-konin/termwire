@@ -775,8 +775,8 @@ test("rejects an empty direct branch request before checking tmux", async () => 
 test("installs the session cleanup hook before creating the workspace layout", async () => {
   const { tmux, newSession, setSessionTitle } = createWorkspaceTmux();
   const order: string[] = [];
-  const installReapHook = mock<() => Promise<void>>().mockImplementation(async () => {
-    order.push("installReapHook");
+  const installServerHooks = mock<() => Promise<void>>().mockImplementation(async () => {
+    order.push("installServerHooks");
   });
   newSession.mockImplementation(async () => {
     order.push("newSession");
@@ -796,19 +796,21 @@ test("installs the session cleanup hook before creating the workspace layout", a
       mkdir: async () => {},
       removeFile: async () => {},
       tmux,
-      installReapHook,
+      installServerHooks,
     },
   );
 
-  expect(installReapHook).toHaveBeenCalledTimes(1);
-  expect(order).toEqual(["newSession", "installReapHook", "setSessionTitle"]);
+  expect(installServerHooks).toHaveBeenCalledTimes(1);
+  expect(order).toEqual(["newSession", "installServerHooks", "setSessionTitle"]);
 });
 
 test.each([true, false])(
   "brings the workspace up although the cleanup hook failed (existing session: %p)",
   async (sessionExists) => {
     const { tmux, attach, killSession } = createWorkspaceTmux(sessionExists);
-    const installReapHook = mock<() => Promise<void>>().mockRejectedValue(new Error("no server"));
+    const installServerHooks = mock<() => Promise<void>>().mockRejectedValue(
+      new Error("no server"),
+    );
 
     await up(
       { name: "dev" },
@@ -820,7 +822,7 @@ test.each([true, false])(
         mkdir: async () => {},
         removeFile: async () => {},
         tmux,
-        installReapHook,
+        installServerHooks,
       },
     );
 
@@ -832,7 +834,7 @@ test.each([true, false])(
 test("refreshes the session cleanup hook when attaching to an existing session", async () => {
   const hasSession = mock<(session: string) => Promise<boolean>>().mockResolvedValue(true);
   const attach = mock<(session: string) => Promise<void>>().mockResolvedValue();
-  const installReapHook = mock<() => Promise<void>>().mockResolvedValue();
+  const installServerHooks = mock<() => Promise<void>>().mockResolvedValue();
 
   await up(
     { name: "dev" },
@@ -844,18 +846,22 @@ test("refreshes the session cleanup hook when attaching to an existing session",
       mkdir: async () => {},
       removeFile: async () => {},
       tmux: { hasSession, attach } as unknown as ReturnType<typeof createTmux>,
-      installReapHook,
+      installServerHooks,
     },
   );
 
-  expect(installReapHook).toHaveBeenCalledTimes(1);
+  expect(installServerHooks).toHaveBeenCalledTimes(1);
   expect(attach).toHaveBeenCalledWith("repo-dev");
 });
 
 function createUpDependencies(
   dependencies: Omit<
     UpDependencies,
-    "loadGlobalConfig" | "loadProjectConfig" | "resolveLayout" | "createLayout" | "installReapHook"
+    | "loadGlobalConfig"
+    | "loadProjectConfig"
+    | "resolveLayout"
+    | "createLayout"
+    | "installServerHooks"
   > &
     Partial<
       Pick<
@@ -864,7 +870,7 @@ function createUpDependencies(
         | "loadProjectConfig"
         | "resolveLayout"
         | "createLayout"
-        | "installReapHook"
+        | "installServerHooks"
       >
     >,
 ): UpDependencies {
@@ -873,7 +879,7 @@ function createUpDependencies(
     loadProjectConfig: async () => undefined,
     resolveLayout: () => defaultLayout,
     createLayout,
-    installReapHook: async () => {},
+    installServerHooks: async () => {},
     ...dependencies,
   };
 }
@@ -882,7 +888,11 @@ function up(
   request: Parameters<typeof runUp>[0],
   dependencies: Omit<
     UpDependencies,
-    "loadGlobalConfig" | "loadProjectConfig" | "resolveLayout" | "createLayout" | "installReapHook"
+    | "loadGlobalConfig"
+    | "loadProjectConfig"
+    | "resolveLayout"
+    | "createLayout"
+    | "installServerHooks"
   > &
     Partial<
       Pick<
@@ -891,7 +901,7 @@ function up(
         | "loadProjectConfig"
         | "resolveLayout"
         | "createLayout"
-        | "installReapHook"
+        | "installServerHooks"
       >
     >,
 ): ReturnType<typeof runUp> {

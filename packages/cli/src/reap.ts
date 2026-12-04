@@ -157,16 +157,16 @@ export function formatReapFailure(session: string, error: unknown, timestamp: st
 }
 
 /** `run-shell` output goes nowhere, so every reap records what it did here. */
-export function reapLogPath(dependencies: {
-  env: Record<string, string | undefined>;
-  homedir: () => string;
-}): string {
+export function logPath(
+  dependencies: { env: Record<string, string | undefined>; homedir: () => string },
+  file: "reap.log" | "click.log",
+): string {
   const xdgStateHome = dependencies.env.XDG_STATE_HOME;
   const stateHome =
     xdgStateHome && isAbsolute(xdgStateHome)
       ? xdgStateHome
       : join(dependencies.homedir(), ".local", "state");
-  return join(stateHome, "termwire", "reap.log");
+  return join(stateHome, "termwire", file);
 }
 
 function formatPids(pids: readonly number[]): string {

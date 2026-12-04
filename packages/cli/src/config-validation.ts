@@ -21,9 +21,18 @@ export function resolveLayout(
 ): LayoutConfig {
   const global = globalConfig ? validateConfig(globalConfig) : undefined;
   const project = projectConfig ? validateConfig(projectConfig) : undefined;
+  if (projectConfig && project?.mouse !== undefined) {
+    throw new Error(`${projectConfig.source}: $.mouse: is only allowed in the global config`);
+  }
   const globalWindows = global?.windows;
   const projectWindows = project?.windows;
   return copyLayout(projectWindows ?? globalWindows ?? defaultLayout.windows);
+}
+
+/** The key to bind for opening paths, or `undefined` when none should be bound. */
+export function resolveMouseKey(globalConfig?: LoadedConfig): string | undefined {
+  const openPath = globalConfig ? validateConfig(globalConfig).mouse?.openPath : undefined;
+  return openPath === false ? undefined : openPath;
 }
 
 function expectUnique(source: string, path: string, values: Set<string>, value: string): void {

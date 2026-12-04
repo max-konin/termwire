@@ -14,10 +14,33 @@ export const windowSchema = z.strictObject({
   panes: z.array(paneSchema).min(1),
 });
 
+export const defaultMouseKey = "M-MouseDown1Pane";
+
+/**
+ * A tmux mouse key on a pane with at least one modifier, spelled the way `list-keys`
+ * prints it (modifiers in C-, M-, S- order), so our binding is found again by name.
+ */
+const mouseKey =
+  /^(?=[CMS]-)(?:C-)?(?:M-)?(?:S-)?(?:MouseDown|MouseUp|DoubleClick|TripleClick)[123]Pane$/;
+
+export const mouseSchema = z.strictObject({
+  /** The key that opens the path under the mouse, or `false` to remove the binding. */
+  openPath: z
+    .union([
+      z
+        .string()
+        .regex(mouseKey, `must be a tmux mouse key with a modifier, like ${defaultMouseKey}`),
+      z.literal(false),
+    ])
+    .optional(),
+});
+
 export const configV1Schema = z.strictObject({
   version: z.literal(1),
   $schema: z.string().min(1).optional(),
   windows: z.array(windowSchema).min(1).optional(),
+  /** Global config only: a tmux key binding belongs to the whole server. */
+  mouse: mouseSchema.optional(),
 });
 
 export type PaneConfig = z.infer<typeof paneSchema>;

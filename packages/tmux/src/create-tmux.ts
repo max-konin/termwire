@@ -1,5 +1,6 @@
 import { attach } from "./client.js";
 import { setHook, showHooks, unsetHook } from "./hook.js";
+import { bindKey, listKeys, unbindKey } from "./key.js";
 import { respawnPane, selectPane, sendKeys, splitPane } from "./pane.js";
 import { type Exec, spawnExec } from "./process.js";
 import {
@@ -41,5 +42,8 @@ export function createTmux({ exec = spawnExec, env = process.env }: CreateTmuxOp
     showHooks: (options?: Parameters<typeof showHooks>[1]) => showHooks(exec, options),
     setHook: (options: Parameters<typeof setHook>[1]) => setHook(exec, options),
     unsetHook: (options: Parameters<typeof unsetHook>[1]) => unsetHook(exec, options),
+    listKeys: (table: string) => listKeys(exec, table),
+    bindKey: (options: Parameters<typeof bindKey>[1]) => bindKey(exec, options),
+    unbindKey: (options: Parameters<typeof unbindKey>[1]) => unbindKey(exec, options),
   };
 }
