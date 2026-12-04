@@ -1,5 +1,4 @@
 import type { BindKeyOptions, KeyBinding, UnbindKeyOptions } from "@termwire/tmux";
-import { sessionVariable } from "./process-scan.js";
 import { shellQuote } from "./shell-quote.js";
 
 export const clickCommandName = "_click";
@@ -20,44 +19,64 @@ export interface MouseBindingTmux {
 export type MouseBindingOutcome = "bound" | "blocked" | "removed" | "none";
 
 /**
+ * The session option `up` sets on a workspace. The binding reads it as a format, so
+ * deciding whose click this is starts no process.
+ */
+export const workspaceOption = "@termwire";
+
+/**
+ * What a tab in the screen line is replaced with before it reaches sh. `#{q:}` leaves
+ * a tab bare, and sh would split the line there into extra arguments.
+ */
+export const tabMark = "\u2409";
+
+const failureMessage = "termwire: Option+click could not run; run `termwire up` to rebind it";
+
+/**
  * The tmux arguments after the key.
  *
  * A root binding takes the key from every pane on the server, so it is guarded: only
- * a session that carries `TERMWIRE_SESSION` runs the click, and anywhere else
+ * a session `up` marked with `@termwire` runs the click, and anywhere else
  * `send-keys -M` hands the click to the application as if the key were unbound.
  *
  * `run-shell -t =` expands the formats against the pane that was clicked, not the
  * active one, and `-b` keeps the click from blocking the client.
  *
  * `mouse_line` is whatever text is on screen, so it reaches sh only through `#{q:}`,
- * which escapes every sh special character. The `""` in front of each value keeps an
- * empty expansion as one argument; it is a separate word part, so it never wraps the
- * escaped text in quotes that would disarm the escaping. The `--` keeps a line that
- * starts with a dash, a diff header for one, from being read as an option. `|| true`
- * and the redirect keep a failure — a stale interpreter path, say — from printing
- * into the pane.
+ * which escapes every sh special character but the tab, replaced first. The `""` in
+ * front of each value keeps an empty expansion as one argument; it is a separate word
+ * part, so it never wraps the escaped text in quotes that would disarm the escaping.
+ * The `--` keeps a line that starts with a dash, a diff header for one, from being
+ * read as an option.
+ *
+ * A click that opens nothing exits 0 and only logs. The process failing to run at all
+ * — a stale interpreter path, say — would otherwise swallow every click in silence, so
+ * that one case shows a message in the status line.
  */
 export function createClickCommand(paths: { execPath: string; scriptPath: string }): string[] {
   const execPath = shellQuote(paths.execPath, "interpreter path");
   const scriptPath = shellQuote(paths.scriptPath, "script path");
-  const values = ["session_name", "pane_current_path", "session_path", "mouse_x", "mouse_line"]
+
+  const values = ["session_name", "pane_current_path", "session_path", "mouse_x"]
     .map((format) => `""#{q:${format}}`)
+    .concat(`""#{s/\t/${tabMark}/;q:mouse_line}`)
     .join(" ");
 
   const click = `${clickMarker} ${execPath} ${scriptPath} ${clickCommandName} -- ${values}`;
-  const isWorkspace = `tmux show-environment -t =#{q:session_name} ${sessionVariable} >/dev/null 2>&1`;
+  const shell = `${click} >/dev/null 2>&1 || tmux display-message '${failureMessage}'`;
 
   return [
     "if-shell",
+    "-F",
     "-t",
     "=",
-    isWorkspace,
-    `run-shell -b -t = ${tmuxQuote(`${click} >/dev/null 2>&1 || true`)}`,
+    `#{${workspaceOption}}`,
+    `run-shell -b -t = ${tmuxQuote(shell)}`,
     "send-keys -M -t =",
   ];
 }
 
-/** One tmux word: nothing is special inside single quotes, and `'\''` carries a quote. */
+/** One tmux word: nothing is special inside single quotes, and `'\\''` carries a quote. */
 function tmuxQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }

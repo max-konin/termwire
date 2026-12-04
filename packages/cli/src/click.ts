@@ -1,4 +1,5 @@
 import { isAbsolute, join, resolve } from "node:path";
+import { tabMark } from "./mouse-binding.js";
 import { sessionVariable } from "./process-scan.js";
 
 export interface ClickTarget {
@@ -63,26 +64,44 @@ export function findPathAt(text: string, x: number): ClickTarget | undefined {
 }
 
 /**
- * Absolute paths to try, in order. A diff's `a/` and `b/` go first so a repository
- * that happens to have an `a` directory still opens the file the diff meant. The part
- * after `=` goes last, for `--config=src/a.ts`. An empty base is skipped: tmux gives
- * an empty `pane_current_path` when it cannot read one, and resolving against it
- * would silently use this process's own directory.
+ * Absolute paths to try, in order.
+ *
+ * A diff's `a/` and `b/` go first, so a repository that happens to have an `a`
+ * directory still opens the file the diff meant, and from the workspace root first:
+ * git prints those paths from the repository root, wherever the pane is. Everything
+ * else is looked up from the pane, then the root. The part after `=` goes last, for
+ * `--config=src/a.ts`.
  */
 export function candidatePaths(
   path: string,
   context: { paneCwd: string; root: string; homedir: string },
 ): string[] {
-  const variants = diffPrefix.test(path) ? [path.slice(2), path] : [path];
-  if (path.includes("=")) variants.push(path.slice(path.lastIndexOf("=") + 1));
+  const fromPane = [context.paneCwd, context.root];
+  const fromRoot = [context.root, context.paneCwd];
 
-  const bases = [context.paneCwd, context.root].filter((base) => base !== "");
+  const candidates = [];
+  if (diffPrefix.test(path)) candidates.push(...locate(path.slice(2), fromRoot, context.homedir));
 
-  return variants.flatMap((variant) => {
-    if (variant.startsWith("~/")) return [join(context.homedir, variant.slice(2))];
-    if (isAbsolute(variant)) return [variant];
-    return bases.map((base) => resolve(base, variant));
-  });
+  candidates.push(...locate(path, fromPane, context.homedir));
+
+  if (path.includes("=")) {
+    const value = path.slice(path.lastIndexOf("=") + 1);
+    candidates.push(...locate(value, fromPane, context.homedir));
+  }
+
+  return candidates;
+}
+
+/**
+ * Where one spelling of a path can be. An empty base is skipped: tmux gives an empty
+ * `pane_current_path` when it cannot read one, and resolving against it would silently
+ * use this process's own directory.
+ */
+function locate(path: string, bases: string[], homedir: string): string[] {
+  if (path.startsWith("~/")) return [join(homedir, path.slice(2))];
+  if (isAbsolute(path)) return [path];
+
+  return bases.filter((base) => base !== "").map((base) => resolve(base, path));
 }
 
 /**
@@ -99,7 +118,9 @@ export async function click(
 
   if (!digits.test(request.x)) return `no mouse position: ${request.x}`;
 
-  const target = findPathAt(request.text, Number(request.x));
+  // The binding marks tabs, which tmux's `q` leaves for sh to split on.
+  const text = request.text.replaceAll(tabMark, "\t");
+  const target = findPathAt(text, Number(request.x));
   if (target === undefined) return "no path under the mouse";
 
   const context = { paneCwd: request.paneCwd, root: request.root, homedir: dependencies.homedir() };
@@ -142,9 +163,16 @@ function wordAtCell(text: string, x: number): string | undefined {
   return undefined;
 }
 
+/** tmux keeps a tab as one character and draws it up to the next multiple of eight. */
+const tabStop = 8;
+
 function cells(text: string): number {
   let width = 0;
-  for (const char of text) width += cellWidth(char);
+
+  for (const char of text) {
+    width += char === "\t" ? tabStop - (width % tabStop) : cellWidth(char);
+  }
+
   return width;
 }
 

@@ -648,6 +648,7 @@ function createMouseTmux(bindings: Awaited<ReturnType<TmuxAdapter["listKeys"]>>)
     listKeys: mock<TmuxAdapter["listKeys"]>().mockResolvedValue(bindings),
     bindKey: mock<TmuxAdapter["bindKey"]>().mockResolvedValue(),
     unbindKey: mock<TmuxAdapter["unbindKey"]>().mockResolvedValue(),
+    setSessionOption: mock<TmuxAdapter["setSessionOption"]>().mockResolvedValue(),
   };
 }
 
@@ -683,6 +684,7 @@ test("binds the mouse key the global config names", async () => {
       scriptPath: "/opt/termwire/bin/termwire.js",
     }),
   });
+  expect(tmux.setSessionOption).toHaveBeenCalledWith("repo-dev", "@termwire", "1");
   expect(warn).not.toHaveBeenCalled();
 });
 

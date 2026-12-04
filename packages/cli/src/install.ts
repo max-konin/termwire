@@ -7,7 +7,7 @@ import {
   findAgentDefinition,
   skillName,
 } from "./agents.js";
-import { isMouseEnabled, readMouseKey, setMouseEnabled } from "./mouse-config.js";
+import { isMouseEnabled, readMouseSetting, setMouseEnabled, setOpenPath } from "./mouse-config.js";
 import { skillMarker } from "./skill.js";
 
 import { findLayoutTemplate, type LayoutTemplate, layoutTemplates } from "./templates.js";
@@ -172,7 +172,11 @@ async function resolveMouse(
   if (!interactive || dependencies.prompt === undefined || !asked.any) return "leave";
 
   const enabled = isMouseEnabled(await readGlobalConfig(dependencies));
-  return await dependencies.prompt.mouse({ enabled });
+  const answer = await dependencies.prompt.mouse({ enabled });
+  if (answer === undefined) return undefined;
+
+  // Accepting what is already there is not a change, so the config is not touched.
+  return answer === enabled ? "leave" : answer;
 }
 
 async function readGlobalConfig(dependencies: InstallDependencies): Promise<string | undefined> {
@@ -180,26 +184,18 @@ async function readGlobalConfig(dependencies: InstallDependencies): Promise<stri
   return (await dependencies.pathExists(path)) ? await dependencies.readFile(path) : undefined;
 }
 
-interface MouseChange {
-  enabled: boolean;
-  /** The key a replaced config carried, written back instead of the default. */
-  key: string | undefined;
-  /** Nobody asked: a forced layout replaced the file and the setting is put back. */
-  kept: boolean;
-}
-
 /**
  * Edits one key of the global config, which is the only one `up` reads it from,
- * whichever config the layout went to. It runs after the layout, so a layout that
- * just replaced the file keeps the setting.
+ * whichever config the layout went to. It runs after the layout, which already
+ * carried over the setting of a config it replaced.
  */
 async function applyMouse(
-  change: MouseChange,
+  enabled: boolean,
   result: InstallResult,
   dependencies: InstallDependencies,
 ): Promise<void> {
   try {
-    dependencies.write(await writeMouse(change, dependencies));
+    dependencies.write(await writeMouse(enabled, dependencies));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     result.failures.push(message);
@@ -208,34 +204,35 @@ async function applyMouse(
 }
 
 /** Turns Option+click on or off in the global config and says what happened. */
-async function writeMouse(change: MouseChange, dependencies: InstallDependencies): Promise<string> {
+async function writeMouse(enabled: boolean, dependencies: InstallDependencies): Promise<string> {
   const path = dependencies.globalConfigPath();
-  const state = change.enabled ? "on" : "off";
+  const state = enabled ? "on" : "off";
 
   const current = await readGlobalConfig(dependencies);
-  const next = setMouseEnabled(current, change.enabled, path, change.key);
+  const next = setMouseEnabled(current, enabled, path);
   if (next === current || next === undefined) {
     return `Option+click is already ${state} in ${path}\n`;
   }
 
   await dependencies.writeConfig({ path, contents: next, force: true });
-  if (change.kept) return `Kept Option+click on in ${path}\n`;
-
   return `Turned Option+click ${state} in ${path}; it applies on the next \`termwire up\`\n`;
 }
 
 /**
- * The Option+click key a forced layout write is about to erase, because the template
- * replaces the whole global config. Undefined when that file is not being replaced.
+ * The template to write, carrying the `mouse.openPath` of the global config it is
+ * about to replace. A forced write replaces the whole file, and the setting goes into
+ * the same write rather than a second one that could fail after the first.
  */
-async function readReplacedMouseKey(
-  plan: { configPath: string; layout: InstallLayoutChoice; force: boolean },
+async function composeLayout(
+  template: LayoutTemplate,
+  plan: { configPath: string; force: boolean },
   dependencies: InstallDependencies,
-): Promise<string | undefined> {
-  const replacesGlobal =
-    plan.layout !== noLayout && plan.force && plan.configPath === dependencies.globalConfigPath();
+): Promise<string> {
+  const replacesGlobal = plan.force && plan.configPath === dependencies.globalConfigPath();
+  if (!replacesGlobal) return template.contents;
 
-  return replacesGlobal ? readMouseKey(await readGlobalConfig(dependencies)) : undefined;
+  const setting = readMouseSetting(await readGlobalConfig(dependencies));
+  return setting === undefined ? template.contents : setOpenPath(template.contents, setting);
 }
 
 /**
@@ -526,7 +523,7 @@ async function writeLayout(
   try {
     await dependencies.writeConfig({
       path: plan.configPath,
-      contents: template.contents,
+      contents: await composeLayout(template, plan, dependencies),
       force: plan.force,
     });
     result.configWritten = true;
@@ -536,21 +533,6 @@ async function writeLayout(
     result.failures.push(message);
     dependencies.write(`Config not written: ${message}\n`);
   }
-}
-
-/**
- * What to do with Option+click after the layout: what was asked, or, when nothing
- * was asked, put back the key a replaced config carried.
- */
-function pickMouseChange(
-  mouse: MouseChoice,
-  replacedKey: string | undefined,
-  configWritten: boolean,
-): MouseChange | undefined {
-  if (mouse !== "leave") return { enabled: mouse, key: replacedKey, kept: false };
-
-  const restore = replacedKey !== undefined && configWritten;
-  return restore ? { enabled: true, key: replacedKey, kept: true } : undefined;
 }
 
 async function apply(
@@ -572,11 +554,8 @@ async function apply(
     failures: [],
   };
 
-  const replacedKey = await readReplacedMouseKey(plan, dependencies);
   await writeLayout(plan, result, dependencies);
-
-  const mouse = pickMouseChange(plan.mouse, replacedKey, result.configWritten);
-  if (mouse !== undefined) await applyMouse(mouse, result, dependencies);
+  if (plan.mouse !== "leave") await applyMouse(plan.mouse, result, dependencies);
 
   for (const agent of plan.agents) {
     result.agents.push(await runAgentPlan(agent, plan.skill, dependencies));

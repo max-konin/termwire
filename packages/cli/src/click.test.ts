@@ -64,6 +64,16 @@ describe("findPathAt", () => {
     expect(findPathAt("中 a.ts", 2)).toBeUndefined();
   });
 
+  test("draws a tab up to the next multiple of eight cells", () => {
+    // `git status`: the tab ends at cell 8, `modified:` at 17, and the path starts at 20.
+    const line = "\tmodified:   src/app.ts";
+
+    expect(findPathAt(line, 20)).toEqual({ path: "src/app.ts" });
+    expect(findPathAt(line, 29)).toEqual({ path: "src/app.ts" });
+    expect(findPathAt(line, 19)).toBeUndefined();
+    expect(findPathAt("ab\tsrc/app.ts", 8)).toEqual({ path: "src/app.ts" });
+  });
+
   test("finds nothing on a lone quote or punctuation", () => {
     expect(findPathAt('"src/app.ts"', 0)).toBeUndefined();
     expect(findPathAt("...", 1)).toBeUndefined();
@@ -78,13 +88,14 @@ describe("candidatePaths", () => {
     ["./app.ts", ["/repo/pkg/app.ts", "/repo/app.ts"]],
     ["/abs/app.ts", ["/abs/app.ts"]],
     ["~/notes.md", ["/home/user/notes.md"]],
+    // A diff path is relative to the repository root, so the root goes first.
     [
       "a/src/app.ts",
-      ["/repo/pkg/src/app.ts", "/repo/src/app.ts", "/repo/pkg/a/src/app.ts", "/repo/a/src/app.ts"],
+      ["/repo/src/app.ts", "/repo/pkg/src/app.ts", "/repo/pkg/a/src/app.ts", "/repo/a/src/app.ts"],
     ],
     [
       "b/src/app.ts",
-      ["/repo/pkg/src/app.ts", "/repo/src/app.ts", "/repo/pkg/b/src/app.ts", "/repo/b/src/app.ts"],
+      ["/repo/src/app.ts", "/repo/pkg/src/app.ts", "/repo/pkg/b/src/app.ts", "/repo/b/src/app.ts"],
     ],
     [
       "--config=src/app.ts",

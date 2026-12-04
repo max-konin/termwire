@@ -194,8 +194,8 @@ test("shows the plan before anything is written", async () => {
 
   await install({}, dependencies);
 
+  // Option+click was left as it is, so the plan does not mention it.
   expect(confirm.mock.calls[0]?.[0].summary).toEqual([
-    "Option+click opens paths: off",
     `Layout: default — write ${globalPath}`,
     `Claude Code: write ${claudeSkill}`,
   ]);
@@ -711,7 +711,40 @@ test("a forced layout keeps the Option+click key the replaced config carried", a
 
   expect(files[globalPath]).toContain('"openPath": "C-MouseDown1Pane"');
   expect(files[globalPath]).toContain('"windows"');
-  expect(dependencies.write).toHaveBeenCalledWith(`Kept Option+click on in ${globalPath}\n`);
+  expect(dependencies.writeConfig).toHaveBeenCalledTimes(1);
+});
+
+test("a forced layout keeps an explicit off from the replaced config", async () => {
+  const files: Record<string, string> = {
+    [globalPath]: '{ "version": 1, "mouse": { "openPath": false } }',
+  };
+  const dependencies = createDependencies(createFiles(files));
+
+  await install({ layout: "focused", force: true }, dependencies);
+
+  expect(files[globalPath]).toContain('"openPath": false');
+});
+
+test("--mouse replaces a key the schema rejects instead of calling it on", async () => {
+  const files: Record<string, string> = {
+    [globalPath]: '{ "version": 1, "mouse": { "openPath": "M-Click" } }',
+  };
+  const dependencies = createDependencies(createFiles(files));
+
+  await install({ mouse: true }, dependencies);
+
+  expect(files[globalPath]).toContain(mouseOn);
+});
+
+test("accepting the current answer leaves a broken global config alone", async () => {
+  const prompt = createPrompter({ layout: "none" });
+  const files: Record<string, string> = { [globalPath]: '{ "version": 1, ' };
+  const dependencies = createDependencies({ isTerminal: true, prompt, ...createFiles(files) });
+
+  const result = await install({}, dependencies);
+
+  expect(result.failures).toEqual([]);
+  expect(dependencies.writeConfig).not.toHaveBeenCalled();
 });
 
 test("a forced layout with --mouse keeps a custom key instead of the default", async () => {

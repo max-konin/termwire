@@ -46,6 +46,24 @@ export async function setEnvironment(
   }
 }
 
+/** Sets a session option; a name starting with `@` is a user option formats can read. */
+export async function setSessionOption(
+  exec: Exec,
+  session: string,
+  name: string,
+  value: string,
+): Promise<void> {
+  assertNotEmpty("session", session);
+  assertNotEmpty("name", name);
+
+  const command = ["tmux", "set-option", "-t", `=${session}:`, name, value];
+  const execution = await execute(exec, command);
+
+  if (execution.exitCode !== 0) {
+    throw CommandError.from(command, execution);
+  }
+}
+
 export async function setSessionTitle(exec: Exec, session: string): Promise<void> {
   assertNotEmpty("session", session);
 

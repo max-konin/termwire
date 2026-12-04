@@ -99,13 +99,17 @@
   to the hidden `termwire _click`, marked by `TERMWIRE_CLICK=1`, and removes our
   binding from any other key; a key bound by someone else is warned about, never
   replaced. A root binding takes the key from every pane on the server, so the binding
-  is an `if-shell` on the clicked session's `TERMWIRE_SESSION`: a workspace runs
-  `run-shell -b -t =`, which expands formats for the clicked pane, and any other
-  session gets `send-keys -M`, the click passed on as if the key were unbound. Each
-  value is written `""#{q:format}`: the `q` escapes screen text for `sh`, and the
-  empty `""` keeps an empty expansion as one argument without quoting the escaped
-  text. The values follow a `--`, because a screen line may start with a dash.
-  `_click` never fails visibly; it logs one line to `$XDG_STATE_HOME/termwire/click.log`.
+  is an `if-shell -F` on the session option `@termwire`, which `up` sets on every
+  workspace it creates or attaches to: a workspace runs `run-shell -b -t =`, which
+  expands formats for the clicked pane, and any other session gets `send-keys -M`,
+  the click passed on as if the key were unbound. A format guard starts no process;
+  `_click` still checks `TERMWIRE_SESSION` itself. Each value is written
+  `""#{q:format}`: the `q` escapes screen text for `sh`, and the empty `""` keeps an
+  empty expansion as one argument without quoting the escaped text. `q` leaves a tab
+  bare, so `mouse_line` first has its tabs replaced with `U+2409`, which `_click`
+  turns back. The values follow a `--`, because a screen line may start with a dash.
+  A click that opens nothing logs one line to `$XDG_STATE_HOME/termwire/click.log`
+  and shows nothing; only the process failing to start shows a status-line message.
 - Keep adapters testable through injectable `exec`; tests must not require real tmux or Neovim
   binaries.
 - `packages/cli/src/runtime.ts` is where the CLI binds the filesystem, child processes, and

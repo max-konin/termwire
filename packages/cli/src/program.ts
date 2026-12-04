@@ -10,7 +10,7 @@ import { writeConfigFile } from "./config-writer.js";
 import { type DownRequest, type DownResult, down } from "./down.js";
 import { type InstallRequest, type InstallResult, install, noLayout } from "./install.js";
 import { createLayout } from "./layout.js";
-import { clickCommandName, ensureMouseBinding } from "./mouse-binding.js";
+import { clickCommandName, ensureMouseBinding, workspaceOption } from "./mouse-binding.js";
 import { type OpenRequest, type OpenResult, open } from "./open.js";
 import { toSingleSession } from "./process-scan.js";
 import { formatReapFailure, formatReapReport, parseTmuxServerPid, reapSession } from "./reap.js";
@@ -87,9 +87,9 @@ export function createUp({
       mkdir: fs.mkdir,
       removeFile: (path) => removeStaleSocket(path, fs.unlink),
       tmux,
-      installServerHooks: async () => {
+      installServerHooks: async (session) => {
         await installReapHook({ host, tmux });
-        await installMouseBinding({ host, tmux }, loadGlobalConfig);
+        await installMouseBinding({ host, tmux }, session, loadGlobalConfig);
       },
       loadGlobalConfig,
       loadProjectConfig: loader.loadProject,
@@ -117,11 +117,13 @@ async function installReapHook({ host, tmux }: Pick<CliRuntime, "host" | "tmux">
 }
 
 /**
- * Binds, moves or removes the Option+click binding to match the global config. Best
+ * Binds, moves or removes the Option+click binding to match the global config, and
+ * marks `session` as a workspace the binding may act in. Best
  * effort like the reap hook; a key someone else bound is reported and left alone.
  */
 async function installMouseBinding(
   { host, tmux }: Pick<CliRuntime, "host" | "tmux">,
+  session: string,
   loadGlobalConfig: () => Promise<LoadedConfig | undefined>,
 ): Promise<void> {
   try {
@@ -132,6 +134,10 @@ async function installMouseBinding(
       execPath: host.execPath,
       scriptPath: resolveScriptPath(host.scriptPath),
     });
+    // The binding only acts in a session carrying this option, so every `up` sets it:
+    // a workspace older than the option gets it the next time it is attached to.
+    if (key !== undefined) await tmux.setSessionOption(session, workspaceOption, "1");
+
     if (outcome === "blocked") {
       host.writeError(
         `termwire: tmux already binds ${key} to something else; ` +

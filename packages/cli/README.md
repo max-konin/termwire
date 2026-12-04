@@ -50,8 +50,8 @@ name a layout: a run meant for the agents does not fail over a file nobody asked
 replace. `--agents` without `--layout` leaves the configuration out of the run
 entirely, so such a run never creates one either. Naming one and passing `--force` replaces it through a temporary file
 and a single rename, so a crash cannot leave `up` reading half a config. A config
-that is a symlink is replaced where it points, and the Option+click key the old
-config carried is written into the new one.
+that is a symlink is replaced where it points, and the `mouse.openPath` the old
+config carried goes into the new one in the same write.
 
 ### The skill
 
@@ -244,20 +244,23 @@ focuses the editor, exactly like `termwire open`. Turn it on with
 - A key that already carries a binding of yours is left alone, and `up` warns.
   Ours is recognised by the `TERMWIRE_CLICK=1` marker in its command.
 - The binding only acts in a Termwire workspace. In any other tmux session the
-  click goes on to the application in the pane, as if the key were not bound.
+  click goes on to the application in the pane, as if the key were not bound. `up`
+  marks the workspace, so one started by an older version needs `termwire up` once.
 - Cmd+click is not an option in Ghostty: the terminal keeps it for its own links
   and tmux never sees it. Hold Option instead.
 - The path is cut out of the clicked line by column, so dots, colons and slashes
   stay in it. Quotes, backticks, brackets and trailing `.`, `,` or `)` are
   dropped, and so is a diff's `a/` or `b/` when the file exists without it.
   `src/app.ts:42:import` from `grep -n` and `src/app.ts(42,7)` from `tsc` open
-  line 42. A
-  relative path is looked up from the pane's directory, then from the workspace
-  root; `~/` is the home directory. Nothing opens unless the result is an
-  existing file.
-- A click outside a Termwire session, on something that is not a file, or while
-  the editor is gone does nothing on screen. Each click appends one line to
+  line 42. A relative path is looked up from the pane's directory, then from the
+  workspace root; a diff path goes the other way round, because git prints it
+  from the repository root. `~/` is the home directory. Nothing opens unless the
+  result is an existing file.
+- A click on something that is not a file, or while the editor is gone, does
+  nothing on screen and appends one line to
   `$XDG_STATE_HOME/termwire/click.log` (`~/.local/state/termwire/click.log`).
+  Only a binding that can no longer start Termwire, after a Node version was
+  removed say, shows a message in the tmux status line: run `termwire up` again.
 - The clicked line is screen text anyone could have printed. tmux escapes it with
   `#{q:mouse_line}` before the shell sees it, and Termwire treats it as data only.
 - Not handled: a path wrapped onto the next screen line, `file://` URLs and OSC 8

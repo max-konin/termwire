@@ -162,7 +162,13 @@ function validateWindows(source: string, value: readonly WindowConfig[]): void {
   expectSingleEditor(source, editors);
 }
 
+/** `up` asks for the layout and for the mouse key; one loaded config is checked once. */
+const validated = new WeakMap<LoadedConfig, ConfigV1>();
+
 function validateConfig(config: LoadedConfig): ConfigV1 {
+  const known = validated.get(config);
+  if (known !== undefined) return known;
+
   const result = configV1Schema.safeParse(config.value);
   if (!result.success) {
     throw configError(config.source, result.error.issues[0]);
@@ -172,6 +178,7 @@ function validateConfig(config: LoadedConfig): ConfigV1 {
     validateWindows(config.source, result.data.windows);
   }
 
+  validated.set(config, result.data);
   return result.data;
 }
 
