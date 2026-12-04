@@ -49,7 +49,9 @@ you get is what is documented. A config that is already there is kept unless you
 name a layout: a run meant for the agents does not fail over a file nobody asked to
 replace. `--agents` without `--layout` leaves the configuration out of the run
 entirely, so such a run never creates one either. Naming one and passing `--force` replaces it through a temporary file
-and a single rename, so a crash cannot leave `up` reading half a config.
+and a single rename, so a crash cannot leave `up` reading half a config. A config
+that is a symlink is replaced where it points, and the Option+click key the old
+config carried is written into the new one.
 
 ### The skill
 
@@ -241,11 +243,15 @@ focuses the editor, exactly like `termwire open`. Turn it on with
   removing it once the key is `false` or gone.
 - A key that already carries a binding of yours is left alone, and `up` warns.
   Ours is recognised by the `TERMWIRE_CLICK=1` marker in its command.
+- The binding only acts in a Termwire workspace. In any other tmux session the
+  click goes on to the application in the pane, as if the key were not bound.
 - Cmd+click is not an option in Ghostty: the terminal keeps it for its own links
   and tmux never sees it. Hold Option instead.
 - The path is cut out of the clicked line by column, so dots, colons and slashes
   stay in it. Quotes, backticks, brackets and trailing `.`, `,` or `)` are
-  dropped, and so is a diff's `a/` or `b/` when the file exists without it. A
+  dropped, and so is a diff's `a/` or `b/` when the file exists without it.
+  `src/app.ts:42:import` from `grep -n` and `src/app.ts(42,7)` from `tsc` open
+  line 42. A
   relative path is looked up from the pane's directory, then from the workspace
   root; `~/` is the home directory. Nothing opens unless the result is an
   existing file.

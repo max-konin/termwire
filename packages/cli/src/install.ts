@@ -7,7 +7,7 @@ import {
   findAgentDefinition,
   skillName,
 } from "./agents.js";
-import { isMouseEnabled, setMouseEnabled } from "./mouse-config.js";
+import { isMouseEnabled, readMouseKey, setMouseEnabled } from "./mouse-config.js";
 import { skillMarker } from "./skill.js";
 
 import { findLayoutTemplate, type LayoutTemplate, layoutTemplates } from "./templates.js";
@@ -180,18 +180,26 @@ async function readGlobalConfig(dependencies: InstallDependencies): Promise<stri
   return (await dependencies.pathExists(path)) ? await dependencies.readFile(path) : undefined;
 }
 
+interface MouseChange {
+  enabled: boolean;
+  /** The key a replaced config carried, written back instead of the default. */
+  key: string | undefined;
+  /** Nobody asked: a forced layout replaced the file and the setting is put back. */
+  kept: boolean;
+}
+
 /**
  * Edits one key of the global config, which is the only one `up` reads it from,
  * whichever config the layout went to. It runs after the layout, so a layout that
  * just replaced the file keeps the setting.
  */
 async function applyMouse(
-  enabled: boolean,
+  change: MouseChange,
   result: InstallResult,
   dependencies: InstallDependencies,
 ): Promise<void> {
   try {
-    dependencies.write(await writeMouse(enabled, dependencies));
+    dependencies.write(await writeMouse(change, dependencies));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     result.failures.push(message);
@@ -200,17 +208,34 @@ async function applyMouse(
 }
 
 /** Turns Option+click on or off in the global config and says what happened. */
-async function writeMouse(enabled: boolean, dependencies: InstallDependencies): Promise<string> {
+async function writeMouse(change: MouseChange, dependencies: InstallDependencies): Promise<string> {
   const path = dependencies.globalConfigPath();
-  const state = enabled ? "on" : "off";
+  const state = change.enabled ? "on" : "off";
+
   const current = await readGlobalConfig(dependencies);
-  const next = setMouseEnabled(current, enabled, path);
+  const next = setMouseEnabled(current, change.enabled, path, change.key);
   if (next === current || next === undefined) {
     return `Option+click is already ${state} in ${path}\n`;
   }
 
   await dependencies.writeConfig({ path, contents: next, force: true });
+  if (change.kept) return `Kept Option+click on in ${path}\n`;
+
   return `Turned Option+click ${state} in ${path}; it applies on the next \`termwire up\`\n`;
+}
+
+/**
+ * The Option+click key a forced layout write is about to erase, because the template
+ * replaces the whole global config. Undefined when that file is not being replaced.
+ */
+async function readReplacedMouseKey(
+  plan: { configPath: string; layout: InstallLayoutChoice; force: boolean },
+  dependencies: InstallDependencies,
+): Promise<string | undefined> {
+  const replacesGlobal =
+    plan.layout !== noLayout && plan.force && plan.configPath === dependencies.globalConfigPath();
+
+  return replacesGlobal ? readMouseKey(await readGlobalConfig(dependencies)) : undefined;
 }
 
 /**
@@ -487,6 +512,47 @@ function summariseAction(agent: AgentPlan): string {
   return `write ${agent.path}`;
 }
 
+/** Writes the chosen layout template; a failure is recorded, and the run goes on. */
+async function writeLayout(
+  plan: { configPath: string; layout: InstallLayoutChoice; force: boolean },
+  result: InstallResult,
+  dependencies: InstallDependencies,
+): Promise<void> {
+  if (plan.layout === noLayout) return;
+
+  const template = findLayoutTemplate(plan.layout);
+  if (template === undefined) throw new Error(`unknown layout: ${plan.layout}`);
+
+  try {
+    await dependencies.writeConfig({
+      path: plan.configPath,
+      contents: template.contents,
+      force: plan.force,
+    });
+    result.configWritten = true;
+    dependencies.write(`Wrote ${plan.configPath} (${template.id})\n`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    result.failures.push(message);
+    dependencies.write(`Config not written: ${message}\n`);
+  }
+}
+
+/**
+ * What to do with Option+click after the layout: what was asked, or, when nothing
+ * was asked, put back the key a replaced config carried.
+ */
+function pickMouseChange(
+  mouse: MouseChoice,
+  replacedKey: string | undefined,
+  configWritten: boolean,
+): MouseChange | undefined {
+  if (mouse !== "leave") return { enabled: mouse, key: replacedKey, kept: false };
+
+  const restore = replacedKey !== undefined && configWritten;
+  return restore ? { enabled: true, key: replacedKey, kept: true } : undefined;
+}
+
 async function apply(
   plan: {
     configPath: string;
@@ -506,25 +572,11 @@ async function apply(
     failures: [],
   };
 
-  if (plan.layout !== noLayout) {
-    const template = findLayoutTemplate(plan.layout);
-    if (template === undefined) throw new Error(`unknown layout: ${plan.layout}`);
-    try {
-      await dependencies.writeConfig({
-        path: plan.configPath,
-        contents: template.contents,
-        force: plan.force,
-      });
-      result.configWritten = true;
-      dependencies.write(`Wrote ${plan.configPath} (${template.id})\n`);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      result.failures.push(message);
-      dependencies.write(`Config not written: ${message}\n`);
-    }
-  }
+  const replacedKey = await readReplacedMouseKey(plan, dependencies);
+  await writeLayout(plan, result, dependencies);
 
-  if (plan.mouse !== "leave") await applyMouse(plan.mouse, result, dependencies);
+  const mouse = pickMouseChange(plan.mouse, replacedKey, result.configWritten);
+  if (mouse !== undefined) await applyMouse(mouse, result, dependencies);
 
   for (const agent of plan.agents) {
     result.agents.push(await runAgentPlan(agent, plan.skill, dependencies));

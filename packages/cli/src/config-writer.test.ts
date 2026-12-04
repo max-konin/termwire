@@ -7,6 +7,7 @@ function createDependencies(overrides: Partial<ConfigWriterDependencies> = {}) {
     writeFile: mock<ConfigWriterDependencies["writeFile"]>().mockResolvedValue(),
     rename: mock<ConfigWriterDependencies["rename"]>().mockResolvedValue(),
     unlink: mock<ConfigWriterDependencies["unlink"]>().mockResolvedValue(),
+    realpath: mock<ConfigWriterDependencies["realpath"]>(async (path) => path),
     suffix: () => "abc123",
     ...overrides,
   };
@@ -55,6 +56,29 @@ test("replaces through a sibling temporary file and one rename", async () => {
   const temporary = "/home/user/.config/termwire/.termwire-abc123.tmp";
   expect(dependencies.writeFile).toHaveBeenCalledWith(temporary, "{}", { flag: "wx" });
   expect(dependencies.rename).toHaveBeenCalledWith(temporary, target);
+});
+
+test("replaces a symlinked config where it points, keeping the link", async () => {
+  const real = "/home/user/dotfiles/termwire/config.jsonc";
+  const dependencies = createDependencies({ realpath: async () => real });
+
+  await writeConfigFile({ path: target, contents: "{}", force: true }, dependencies);
+
+  const temporary = "/home/user/dotfiles/termwire/.termwire-abc123.tmp";
+  expect(dependencies.writeFile).toHaveBeenCalledWith(temporary, "{}", { flag: "wx" });
+  expect(dependencies.rename).toHaveBeenCalledWith(temporary, real);
+});
+
+test("replaces at the path itself when nothing is there to resolve", async () => {
+  const dependencies = createDependencies({
+    realpath: async () => {
+      throw Object.assign(new Error("missing"), { code: "ENOENT" });
+    },
+  });
+
+  await writeConfigFile({ path: target, contents: "{}", force: true }, dependencies);
+
+  expect(dependencies.rename).toHaveBeenCalledWith(expect.any(String), target);
 });
 
 test("removes the temporary file when the replacement fails", async () => {

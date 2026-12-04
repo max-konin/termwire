@@ -34,7 +34,13 @@ export interface ClickDependencies {
  */
 const wordPattern = /[^\s"'`()<>{}|│,;]+/gu;
 const trailingPunctuation = /[.:!?]+$/;
-const location = /^(.+?)(?::(\d+))?(?::(\d+))?$/;
+/**
+ * `path`, `path:line` or `path:line:col`. Once there is a line, whatever follows it is
+ * dropped: `grep -n` prints `src/a.ts:12:import` with no space before the match.
+ */
+const location = /^(.+?)(?::(\d+)(?::(\d+))?(?::.*)?)?$/;
+/** `src/a.ts(12,5)`, the way tsc prints a position. */
+const parenthesizedPosition = /\((\d+),(\d+)\)/g;
 const digits = /^\d+$/;
 const diffPrefix = /^[ab]\//;
 
@@ -44,29 +50,38 @@ const diffPrefix = /^[ab]\//;
  * the editor jumps to a line.
  */
 export function findPathAt(text: string, x: number): ClickTarget | undefined {
-  const word = wordAtCell(text, x);
+  // The replacement is exactly as long as what it replaces, so cells do not move.
+  const normalized = text.replace(parenthesizedPosition, ":$1:$2 ");
+  const word = wordAtCell(normalized, x);
   if (word === undefined) return undefined;
 
   const match = location.exec(stripFraming(word));
   if (match === null) return undefined;
+
   const line = match[2] === undefined ? 0 : Number(match[2]);
   return line > 0 ? { path: match[1], line } : { path: match[1] };
 }
 
 /**
  * Absolute paths to try, in order. A diff's `a/` and `b/` go first so a repository
- * that happens to have an `a` directory still opens the file the diff meant.
+ * that happens to have an `a` directory still opens the file the diff meant. The part
+ * after `=` goes last, for `--config=src/a.ts`. An empty base is skipped: tmux gives
+ * an empty `pane_current_path` when it cannot read one, and resolving against it
+ * would silently use this process's own directory.
  */
 export function candidatePaths(
   path: string,
   context: { paneCwd: string; root: string; homedir: string },
 ): string[] {
   const variants = diffPrefix.test(path) ? [path.slice(2), path] : [path];
+  if (path.includes("=")) variants.push(path.slice(path.lastIndexOf("=") + 1));
+
+  const bases = [context.paneCwd, context.root].filter((base) => base !== "");
 
   return variants.flatMap((variant) => {
     if (variant.startsWith("~/")) return [join(context.homedir, variant.slice(2))];
     if (isAbsolute(variant)) return [variant];
-    return [resolve(context.paneCwd, variant), resolve(context.root, variant)];
+    return bases.map((base) => resolve(base, variant));
   });
 }
 
@@ -81,6 +96,7 @@ export async function click(
 ): Promise<string> {
   const env = await dependencies.showEnvironment(request.session);
   if (env[sessionVariable] === undefined) return "not a termwire session";
+
   if (!digits.test(request.x)) return `no mouse position: ${request.x}`;
 
   const target = findPathAt(request.text, Number(request.x));
@@ -105,10 +121,15 @@ async function findFile(
   return undefined;
 }
 
-/** Unwraps `[...]` and drops trailing sentence punctuation. */
+/**
+ * Drops trailing sentence punctuation and unwraps `[...]`. Only a token wrapped on
+ * both ends is unwrapped: `[slug].tsx` and `[id]/page.tsx` are file names.
+ */
 function stripFraming(token: string): string {
-  const unwrapped = token.startsWith("[") ? token.slice(1).replace(/\][^\]]*$/, "") : token;
-  return unwrapped.replace(trailingPunctuation, "");
+  const bare = token.replace(trailingPunctuation, "");
+  const wrapped = bare.startsWith("[") && bare.endsWith("]");
+
+  return wrapped ? bare.slice(1, -1).replace(trailingPunctuation, "") : bare;
 }
 
 /** The word drawn over cell `x`, if any. Screen cells, not string offsets. */

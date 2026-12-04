@@ -701,6 +701,39 @@ test("refuses to edit a global config that does not parse", async () => {
   expect(writes(dependencies)).toEqual([]);
 });
 
+test("a forced layout keeps the Option+click key the replaced config carried", async () => {
+  const files: Record<string, string> = {
+    [globalPath]: '{ "version": 1, "mouse": { "openPath": "C-MouseDown1Pane" } }',
+  };
+  const dependencies = createDependencies(createFiles(files));
+
+  await install({ layout: "focused", force: true }, dependencies);
+
+  expect(files[globalPath]).toContain('"openPath": "C-MouseDown1Pane"');
+  expect(files[globalPath]).toContain('"windows"');
+  expect(dependencies.write).toHaveBeenCalledWith(`Kept Option+click on in ${globalPath}\n`);
+});
+
+test("a forced layout with --mouse keeps a custom key instead of the default", async () => {
+  const files: Record<string, string> = {
+    [globalPath]: '{ "version": 1, "mouse": { "openPath": "C-MouseDown1Pane" } }',
+  };
+  const dependencies = createDependencies(createFiles(files));
+
+  await install({ layout: "focused", force: true, mouse: true }, dependencies);
+
+  expect(files[globalPath]).toContain('"openPath": "C-MouseDown1Pane"');
+});
+
+test("a forced layout adds no mouse key when the replaced config had none", async () => {
+  const files: Record<string, string> = { [globalPath]: '{ "version": 1 }' };
+  const dependencies = createDependencies(createFiles(files));
+
+  await install({ layout: "focused", force: true }, dependencies);
+
+  expect(files[globalPath]).not.toContain("mouse");
+});
+
 test("changes nothing when the mouse question is cancelled", async () => {
   const prompt = createPrompter({ layout: "default", mouse: undefined });
   const dependencies = createDependencies({ isTerminal: true, prompt });

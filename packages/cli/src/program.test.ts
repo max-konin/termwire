@@ -314,12 +314,8 @@ test("reads global then project config for a new runtime session", async () => {
 
   await runtimeUp({ name: "dev" });
 
-  // The third read is the mouse binding's, after the session exists.
-  expect(readFile.mock.calls).toEqual([
-    ["/xdg/termwire/config.jsonc"],
-    ["/repo/.termwire.jsonc"],
-    ["/xdg/termwire/config.jsonc"],
-  ]);
+  // The mouse binding reuses the global config the layout already loaded.
+  expect(readFile.mock.calls).toEqual([["/xdg/termwire/config.jsonc"], ["/repo/.termwire.jsonc"]]);
 });
 
 test("wires runtime requests through Git discovery and existing-session attach", async () => {

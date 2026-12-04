@@ -6,6 +6,8 @@
 - Root checks: `bun run lint` (`biome check .`), `bun run lint:fix`, `bun run format`, and
   `bun test`.
 - Run one test file with `bun test <path>`; tests use Bun's native runner.
+- `bunfig.toml` turns coverage on for every `bun test`: the table is printed after the
+  results and `coverage/lcov.info` is written. CI copies the table into the job summary.
 - There is no root typecheck script. Use `bunx tsc --noEmit` for an explicit type check.
 - `bun run build` compiles every package, and `bun run verify:node` runs the built CLI and MCP
   server under Node. Run both before claiming a change is finished.
@@ -95,9 +97,13 @@
 - With `mouse.openPath` in the global config, `up` binds that key in tmux's root table
   to the hidden `termwire _click`, marked by `TERMWIRE_CLICK=1`, and removes our
   binding from any other key; a key bound by someone else is warned about, never
-  replaced. The command is `run-shell -b -t =` so formats expand for the clicked pane.
-  Each value is written `""#{q:format}`: the `q` escapes screen text for `sh`, and the
-  empty `""` keeps an empty expansion as one argument without quoting the escaped text.
+  replaced. A root binding takes the key from every pane on the server, so the binding
+  is an `if-shell` on the clicked session's `TERMWIRE_SESSION`: a workspace runs
+  `run-shell -b -t =`, which expands formats for the clicked pane, and any other
+  session gets `send-keys -M`, the click passed on as if the key were unbound. Each
+  value is written `""#{q:format}`: the `q` escapes screen text for `sh`, and the
+  empty `""` keeps an empty expansion as one argument without quoting the escaped
+  text. The values follow a `--`, because a screen line may start with a dash.
   `_click` never fails visibly; it logs one line to `$XDG_STATE_HOME/termwire/click.log`.
 - Keep adapters testable through injectable `exec`; tests must not require real tmux or Neovim
   binaries.

@@ -20,18 +20,27 @@ function createTmux(bindings: KeyBinding[]) {
 
 test("runs the click against the clicked pane, with every screen value escaped by tmux", () => {
   expect(createClickCommand(paths)).toEqual([
-    "run-shell",
-    "-b",
+    "if-shell",
     "-t",
     "=",
-    `${clickMarker} '/usr/local/bin/node' '/opt/termwire/bin/termwire.js' _click ""#{q:session_name} ""#{q:pane_current_path} ""#{q:session_path} ""#{q:mouse_x} ""#{q:mouse_line} >/dev/null 2>&1 || true`,
+    "tmux show-environment -t =#{q:session_name} TERMWIRE_SESSION >/dev/null 2>&1",
+    `run-shell -b -t = '${clickMarker} '\\''/usr/local/bin/node'\\'' '\\''/opt/termwire/bin/termwire.js'\\'' _click -- ""#{q:session_name} ""#{q:pane_current_path} ""#{q:session_path} ""#{q:mouse_x} ""#{q:mouse_line} >/dev/null 2>&1 || true'`,
+    "send-keys -M -t =",
   ]);
 });
 
+test("hands the click to the application outside a termwire session", () => {
+  expect(createClickCommand(paths).at(-1)).toBe("send-keys -M -t =");
+});
+
 test("never puts a screen value inside quotes, which would disarm the q modifier", () => {
-  const [, , , , shell] = createClickCommand(paths);
+  const shell = createClickCommand(paths).join(" ");
   expect(shell).not.toContain("'#{");
   expect(shell).not.toContain('"#{q:mouse_line}"');
+});
+
+test("ends the options before the screen text, which may start with a dash", () => {
+  expect(createClickCommand(paths)[4]).toContain("_click -- ");
 });
 
 test("rejects an interpreter path a binding cannot carry", () => {

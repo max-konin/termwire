@@ -13,16 +13,11 @@ import { createLayout } from "./layout.js";
 import { clickCommandName, ensureMouseBinding } from "./mouse-binding.js";
 import { type OpenRequest, type OpenResult, open } from "./open.js";
 import { toSingleSession } from "./process-scan.js";
-import {
-  formatReapFailure,
-  formatReapReport,
-  logPath,
-  parseTmuxServerPid,
-  reapSession,
-} from "./reap.js";
+import { formatReapFailure, formatReapReport, parseTmuxServerPid, reapSession } from "./reap.js";
 import { ensureReapHook, reapCommandName } from "./reap-hook.js";
 import type { CliRuntime, RuntimeFileSystem } from "./runtime.js";
 import { skillSourcePath } from "./skill.js";
+import { stateLogPath } from "./state-log.js";
 import { layoutTemplateIds } from "./templates.js";
 import { type UpRequest, up } from "./up.js";
 import {
@@ -75,8 +70,15 @@ export function createUp({
     readFile: (path) => fs.readFile(path),
   });
 
-  return (request) =>
-    up(request, {
+  return (request) => {
+    // One read per `up`: the layout and the mouse binding both want the global config.
+    let globalConfig: Promise<LoadedConfig | undefined> | undefined;
+    const loadGlobalConfig = () => {
+      globalConfig ??= loader.loadGlobal();
+      return globalConfig;
+    };
+
+    return up(request, {
       cwd: host.cwd,
       findGitRoot: (directory) => findGitRoot(git, directory),
       prepareBranch: ({ cwd: directory, name }) => prepareBranch(git, directory, name),
@@ -87,13 +89,14 @@ export function createUp({
       tmux,
       installServerHooks: async () => {
         await installReapHook({ host, tmux });
-        await installMouseBinding({ host, tmux }, loader.loadGlobal);
+        await installMouseBinding({ host, tmux }, loadGlobalConfig);
       },
-      loadGlobalConfig: loader.loadGlobal,
+      loadGlobalConfig,
       loadProjectConfig: loader.loadProject,
       resolveLayout,
       createLayout,
     });
+  };
 }
 
 /**
@@ -193,7 +196,7 @@ export function createReap({
   createScanner,
 }: CliRuntime): (session: string) => Promise<void> {
   const record = (line: string) =>
-    appendQuietly(logPath({ env: host.env, homedir: host.homedir }, "reap.log"), line, fs);
+    appendQuietly(stateLogPath({ env: host.env, homedir: host.homedir }, "reap.log"), line, fs);
 
   return async (session) => {
     try {
@@ -242,7 +245,11 @@ export function createClick({
       outcome = error instanceof Error ? error.message : String(error);
     }
     const line = `${host.now().toISOString()} ${request.session}: ${outcome}\n`;
-    await appendQuietly(logPath({ env: host.env, homedir: host.homedir }, "click.log"), line, fs);
+    await appendQuietly(
+      stateLogPath({ env: host.env, homedir: host.homedir }, "click.log"),
+      line,
+      fs,
+    );
   };
 }
 

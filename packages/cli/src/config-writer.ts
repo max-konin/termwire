@@ -9,7 +9,7 @@ export interface WriteConfigOptions {
 
 /** The filesystem the runtime already describes, plus a name for the temporary file. */
 export interface ConfigWriterDependencies
-  extends Pick<RuntimeFileSystem, "mkdir" | "writeFile" | "rename" | "unlink"> {
+  extends Pick<RuntimeFileSystem, "mkdir" | "writeFile" | "rename" | "unlink" | "realpath"> {
   suffix: () => string;
 }
 
@@ -17,7 +17,9 @@ export interface ConfigWriterDependencies
  * Writes a config without ever losing one. Without `force` the file is created
  * exclusively, so a config that appeared since the caller last looked is reported
  * rather than replaced. With `force` the replacement goes through a temporary file
- * in the same directory and one `rename`, so `up` never reads a half-written file.
+ * in the same directory and one `rename`, so `up` never reads a half-written file. A
+ * config that is a symlink, into a dotfiles repository say, is replaced where it
+ * points: renaming over the link itself would cut it loose.
  */
 export async function writeConfigFile(
   options: WriteConfigOptions,
@@ -51,14 +53,27 @@ async function replaceConfigFile(
   options: WriteConfigOptions,
   dependencies: ConfigWriterDependencies,
 ): Promise<void> {
-  const temporary = join(dirname(options.path), `.termwire-${dependencies.suffix()}.tmp`);
+  const target = await resolveTarget(options.path, dependencies);
+  const temporary = join(dirname(target), `.termwire-${dependencies.suffix()}.tmp`);
 
   try {
     await dependencies.writeFile(temporary, options.contents, { flag: "wx" });
-    await dependencies.rename(temporary, options.path);
+    await dependencies.rename(temporary, target);
   } catch (error) {
     await removeQuietly(temporary, dependencies);
     throw error;
+  }
+}
+
+/** Where the path really is; the path itself when nothing is there yet. */
+async function resolveTarget(
+  path: string,
+  dependencies: ConfigWriterDependencies,
+): Promise<string> {
+  try {
+    return await dependencies.realpath(path);
+  } catch {
+    return path;
   }
 }
 

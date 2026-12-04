@@ -31,6 +31,12 @@ describe("findPathAt", () => {
     ["~/notes.md:1", { path: "~/notes.md", line: 1 }],
     ["app/[id]/page.tsx", { path: "app/[id]/page.tsx" }],
     ["src/app.ts:0", { path: "src/app.ts" }],
+    ["src/app.ts:42:import", { path: "src/app.ts", line: 42 }],
+    ["src/app.ts:42:7:error", { path: "src/app.ts", line: 42 }],
+    ["src/app.ts(42,7): error TS2304", { path: "src/app.ts", line: 42 }],
+    ["[slug].tsx", { path: "[slug].tsx" }],
+    ["[id]/page.tsx:3", { path: "[id]/page.tsx", line: 3 }],
+    ["[app/[id]/page.tsx]", { path: "app/[id]/page.tsx" }],
   ])("reads %s", (text, expected) => {
     expect(findPathAt(text, 1)).toEqual(expected);
   });
@@ -80,8 +86,21 @@ describe("candidatePaths", () => {
       "b/src/app.ts",
       ["/repo/pkg/src/app.ts", "/repo/src/app.ts", "/repo/pkg/b/src/app.ts", "/repo/b/src/app.ts"],
     ],
+    [
+      "--config=src/app.ts",
+      [
+        "/repo/pkg/--config=src/app.ts",
+        "/repo/--config=src/app.ts",
+        "/repo/pkg/src/app.ts",
+        "/repo/src/app.ts",
+      ],
+    ],
   ])("tries %s from the pane, then the workspace", (path, expected) => {
     expect(candidatePaths(path, context)).toEqual(expected);
+  });
+
+  test("skips a pane directory tmux could not read", () => {
+    expect(candidatePaths("src/app.ts", { ...context, paneCwd: "" })).toEqual(["/repo/src/app.ts"]);
   });
 });
 
