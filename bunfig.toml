@@ -1,0 +1,5 @@
+[test]
+# Every `bun test` prints the coverage table; `coverage/lcov.info` is for editors and CI.
+coverage = true
+coverageSkipTestFiles = true
+coverageReporter = ["text", "lcov"]

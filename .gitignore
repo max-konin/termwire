@@ -13,6 +13,7 @@ npm-debug.log*
 # Test coverage
 coverage
 *.lcov
+test-output.txt
 
 # dotenv environment variable files
 .env

@@ -40,7 +40,18 @@ jobs:
         run: bunx tsc --noEmit
 
       - name: Test
-        run: bun test
+        shell: bash
+        run: bun test 2>&1 | tee test-output.txt
+
+      # `bunfig.toml` turns coverage on, so the table is already in the test output.
+      - name: Coverage summary
+        shell: bash
+        run: |
+          {
+            echo "## Coverage"
+            echo
+            awk '/^File /{on=1} on && /^---/ && ++n == 2 {exit} on' test-output.txt
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build
         run: bun run build
