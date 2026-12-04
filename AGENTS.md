@@ -7,7 +7,8 @@
   `bun test`.
 - Run one test file with `bun test <path>`; tests use Bun's native runner.
 - `bunfig.toml` turns coverage on for every `bun test`: the table is printed after the
-  results and `coverage/lcov.info` is written. CI copies the table into the job summary.
+  results and `coverage/lcov.info` is written. CI puts the table into the job summary and
+  into one comment on the pull request, through `scripts/coverage-summary.sh`.
 - There is no root typecheck script. Use `bunx tsc --noEmit` for an explicit type check.
 - `bun run build` compiles every package, and `bun run verify:node` runs the built CLI and MCP
   server under Node. Run both before claiming a change is finished.

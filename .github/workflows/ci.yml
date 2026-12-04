@@ -1,11 +1,14 @@
 name: CI
 
+# A branch with an open pull request would otherwise run twice, once per event.
 on:
   push:
+    branches: [master]
   pull_request:
 
 permissions:
   contents: read
+  pull-requests: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -47,11 +50,15 @@ jobs:
       - name: Coverage summary
         shell: bash
         run: |
-          {
-            echo "## Coverage"
-            echo
-            awk '/^File /{on=1} on && /^---/ && ++n == 2 {exit} on' test-output.txt
-          } >> "$GITHUB_STEP_SUMMARY"
+          bash scripts/coverage-summary.sh test-output.txt > coverage.md
+          cat coverage.md >> "$GITHUB_STEP_SUMMARY"
+
+      # One comment per pull request, edited in place. A fork's token cannot comment.
+      - name: Coverage comment
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr comment ${{ github.event.pull_request.number }} --repo ${{ github.repository }} --edit-last --create-if-none --body-file coverage.md
 
       - name: Build
         run: bun run build
