@@ -1,6 +1,6 @@
 {
   "name": "@termwire/opencode-plugin",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "A native OpenCode plugin that opens a file in the current Termwire workspace's Neovim and focuses the editor pane.",
   "keywords": [
     "opencode",
@@ -45,7 +45,7 @@
   },
   "dependencies": {
     "@opencode-ai/plugin": "1.19.6",
-    "@termwire/nvim": "^0.6.0",
-    "@termwire/tmux": "^0.6.0"
+    "@termwire/nvim": "^0.7.0",
+    "@termwire/tmux": "^0.7.0"
   }
 }

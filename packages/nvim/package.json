@@ -1,6 +1,6 @@
 {
   "name": "@termwire/nvim",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "A typed adapter for talking to an already running Neovim instance over its RPC socket.",
   "keywords": [
     "neovim",

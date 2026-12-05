@@ -1,5 +1,11 @@
 # @termwire/tmux
 
+## 0.7.0
+
+### Minor Changes
+
+- 59dbb4d: Option+click on a path in any workspace pane opens it in the workspace Neovim at that line. Turn it on with `termwire install --mouse` or `"mouse": { "openPath": "M-MouseDown1Pane" }` in the global config; `up` installs the tmux binding. The tmux adapter gains `listKeys`, `bindKey`, `unbindKey` and `setSessionOption`.
+
 ## 0.6.0
 
 ### Minor Changes

@@ -1,5 +1,13 @@
 # @termwire/mcp
 
+## 0.7.0
+
+### Patch Changes
+
+- Updated dependencies [59dbb4d]
+  - @termwire/tmux@0.7.0
+  - @termwire/nvim@0.7.0
+
 ## 0.6.0
 
 ### Patch Changes
