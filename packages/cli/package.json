@@ -52,8 +52,8 @@
     "url": "https://github.com/max-konin/termwire/issues"
   },
   "dependencies": {
-    "@clack/core": "^1.6.0",
-    "@clack/prompts": "^1.9.0",
+    "@clack/core": "^1.6.1",
+    "@clack/prompts": "^1.9.1",
     "@termwire/nvim": "^0.7.0",
     "@termwire/tmux": "^0.7.0",
     "commander": "^15.1.0",
